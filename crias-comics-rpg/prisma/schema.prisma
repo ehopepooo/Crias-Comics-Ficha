@@ -1,0 +1,135 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
+}
+
+enum UserRole {
+  PLAYER
+  GM
+}
+
+enum HeroClass {
+  SENTINELA
+  ESTRATEGISTA
+  EXTRAORDINARIO
+}
+
+enum HeroAttribute {
+  FOR
+  VEL
+  MEN
+  POD
+  VIG
+  CAR
+}
+
+enum TrainingLevel {
+  DESTREINADO
+  TREINADO
+  EXPERT
+  VETERANO
+}
+
+model User {
+  id           String     @id @default(cuid())
+  username     String     @unique
+  email        String?    @unique
+  passwordHash String
+  role         UserRole   @default(PLAYER)
+  createdAt    DateTime   @default(now())
+  updatedAt    DateTime   @updatedAt
+  character    Character?
+}
+
+model Character {
+  id             String    @id @default(cuid())
+  userId         String    @unique
+  user           User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  photoUrl       String?   @db.Text
+  name           String    @default("Novo Herói")
+  secretIdentity String    @default("")
+  heroClass      HeroClass @default(SENTINELA)
+  level          Int       @default(1)
+
+  // Atributos de Herói (6)
+  forca      Int @default(0)
+  velocidade Int @default(0)
+  mente      Int @default(0)
+  poder      Int @default(0)
+  vigor      Int @default(0)
+  carisma    Int @default(0)
+
+  // Recursos & Stats
+  pvCurrent      Int    @default(30)
+  pvMax          Int    @default(30)
+  ppCurrent      Int    @default(15)
+  ppMax          Int    @default(15)
+  defenseBonus   Int    @default(0)
+  movement       Int    @default(9)
+  flightMovement String @default("")
+  resistance     Int    @default(100)
+  heroismMask    Int    @default(31)
+  fameLevel      Int    @default(0)
+
+  // Blocos Narrativos (Aba Descrição)
+  notes       String @default("") @db.Text
+  personality String @default("") @db.Text
+  appearance  String @default("") @db.Text
+  background  String @default("") @db.Text
+  objective   String @default("") @db.Text
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  skills    Skill[]
+  attacks   Attack[]
+  abilities Ability[]
+}
+
+model Skill {
+  id          String        @id @default(cuid())
+  characterId String
+  character   Character     @relation(fields: [characterId], references: [id], onDelete: Cascade)
+  name        String
+  attribute   HeroAttribute
+  training    TrainingLevel @default(DESTREINADO)
+  bonus       Int           @default(0)
+
+  @@unique([characterId, name])
+  @@index([characterId])
+}
+
+model Attack {
+  id          String    @id @default(cuid())
+  characterId String
+  character   Character @relation(fields: [characterId], references: [id], onDelete: Cascade)
+  name        String
+  damage      String    @default("")
+  critValue   String    @default("20")
+  damageType  String    @default("")
+  range       String    @default("Corpo a corpo")
+  skillName   String    @default("Briga")
+  description String    @default("") @db.Text
+  order       Int       @default(0)
+  createdAt   DateTime  @default(now())
+
+  @@index([characterId, order])
+}
+
+model Ability {
+  id          String    @id @default(cuid())
+  characterId String
+  character   Character @relation(fields: [characterId], references: [id], onDelete: Cascade)
+  name        String
+  ppCost      Int       @default(0)
+  description String    @default("") @db.Text
+  order       Int       @default(0)
+  createdAt   DateTime  @default(now())
+
+  @@index([characterId, order])
+}

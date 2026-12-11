@@ -1,0 +1,60 @@
+import { NextResponse } from "next/server";
+import { prisma } from "@/lib/prisma";
+import { requireGm } from "@/lib/auth-server";
+
+export const dynamic = "force-dynamic";
+
+export async function GET() {
+  const auth = await requireGm();
+  if (auth.error) return auth.error;
+
+  const rows = await prisma.character.findMany({
+    orderBy: [{ name: "asc" }],
+    select: {
+      id: true,
+      userId: true,
+      photoUrl: true,
+      name: true,
+      secretIdentity: true,
+      heroClass: true,
+      level: true,
+      velocidade: true,
+      defenseBonus: true,
+      pvCurrent: true,
+      pvMax: true,
+      ppCurrent: true,
+      ppMax: true,
+      fameLevel: true,
+      updatedAt: true,
+      user: {
+        select: { username: true },
+      },
+    },
+  });
+
+  const characters = rows.map((row) => ({
+    id: row.id,
+    userId: row.userId,
+    ownerUsername: row.user.username,
+    photoUrl: row.photoUrl,
+    name: row.name,
+    secretIdentity: row.secretIdentity,
+    heroClass: row.heroClass,
+    level: row.level,
+    velocidade: row.velocidade,
+    defenseBonus: row.defenseBonus,
+    pvCurrent: row.pvCurrent,
+    pvMax: row.pvMax,
+    ppCurrent: row.ppCurrent,
+    ppMax: row.ppMax,
+    fameLevel: row.fameLevel,
+    updatedAt: row.updatedAt.toISOString(),
+  }));
+
+  return NextResponse.json(
+    { characters },
+    {
+      headers: { "Cache-Control": "no-store, max-age=0" },
+    }
+  );
+}

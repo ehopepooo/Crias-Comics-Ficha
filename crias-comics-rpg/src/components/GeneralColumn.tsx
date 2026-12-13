@@ -30,7 +30,7 @@ import {
   HEROISM_TUTORIAL_TEXT,
   HEROISM_TUTORIAL_TITLE,
 } from "@/lib/rpg-rules";
-import { HeroAvatar } from "@/components/HudChrome";
+import { HeroAvatar, TechCorners } from "@/components/HudChrome";
 
 interface GeneralColumnProps {
   character: CharacterFullDTO;
@@ -141,8 +141,8 @@ export function GeneralColumn({
     >
       {/* 1. PAINEL DE DESTAQUE DO HERÓI & IDENTIDADE */}
       <div className="grid grid-cols-12 gap-2.5">
-        {/* Retrato em Quadro de Gibi */}
-        <div className="col-span-5">
+        {/* Retrato em Quadro de Gibi (Protagonista em Destaque) */}
+        <div className="relative col-span-5 shadow-comic">
           <HeroAvatar
             photoUrl={character.photoUrl}
             name={character.name}
@@ -150,10 +150,17 @@ export function GeneralColumn({
             editable
             onClick={onOpenPhotoModal}
           />
+          <span
+            aria-hidden="true"
+            className="pointer-events-none absolute left-1.5 top-1.5 border-2 border-comic-ink bg-comic-yellow px-1.5 py-0.5 font-display text-[9px] font-bold italic uppercase tracking-wider text-comic-ink shadow-comic-xs"
+          >
+            HERÓI
+          </span>
         </div>
 
         {/* Painel IDENTIDADE */}
         <div className="comic-panel col-span-7 flex flex-col justify-between overflow-hidden">
+          <TechCorners className="opacity-30" />
           {/* Faixa vermelha inclinada IDENTIDADE */}
           <div className="relative flex items-center bg-comic-paper">
             <div
@@ -335,11 +342,11 @@ export function GeneralColumn({
                 initial={false}
                 animate={{ width: `${pvPct}%` }}
                 transition={{ type: "spring", stiffness: 220, damping: 26 }}
-                className="relative h-full bg-gradient-to-r from-[#1E873C] via-comic-green to-comic-green-bright"
+                className="relative h-full bg-comic-green"
               >
                 <div
                   aria-hidden="true"
-                  className="absolute inset-x-0 top-0 h-1 bg-white/30"
+                  className="absolute inset-x-0 top-0 h-[3px] bg-[#64DF83]"
                 />
               </motion.div>
             </div>
@@ -404,11 +411,11 @@ export function GeneralColumn({
                 initial={false}
                 animate={{ width: `${ppPct}%` }}
                 transition={{ type: "spring", stiffness: 220, damping: 26 }}
-                className="relative h-full bg-gradient-to-r from-comic-blue-dark via-comic-blue to-[#4A83B5]"
+                className="relative h-full bg-comic-blue"
               >
                 <div
                   aria-hidden="true"
-                  className="absolute inset-x-0 top-0 h-1 bg-white/30"
+                  className="absolute inset-x-0 top-0 h-[3px] bg-[#5E93C2]"
                 />
               </motion.div>
             </div>
@@ -591,7 +598,7 @@ export function GeneralColumn({
           >
             <div
               style={{ width: `${character.resistance}%` }}
-              className="h-full bg-gradient-to-r from-comic-red-dark via-comic-red to-comic-yellow transition-[width] duration-75"
+              className="h-full bg-comic-red transition-[width] duration-75"
             />
             <div
               aria-hidden="true"

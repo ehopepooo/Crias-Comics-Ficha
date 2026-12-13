@@ -115,7 +115,7 @@ export function HeroAvatar({
           className="h-full w-full object-cover contrast-[1.06]"
         />
       ) : (
-        <div className="relative flex h-full w-full flex-col items-center justify-center overflow-hidden bg-gradient-to-b from-[#315C85] via-[#244769] to-[#132538]">
+        <div className="relative flex h-full w-full flex-col items-center justify-center overflow-hidden bg-comic-blue">
           {/* Retícula de quadrinhos no fundo do retrato */}
           <div className="comic-halftone-blue pointer-events-none absolute inset-0 opacity-70" />
           {/* Silhueta de prédios ao fundo */}

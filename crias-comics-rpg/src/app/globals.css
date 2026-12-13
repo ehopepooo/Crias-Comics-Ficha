@@ -45,11 +45,11 @@
 }
 
 @layer components {
-  /* Retículas (Halftone print dot patterns) */
+  /* Retículas de impressão (Halftone dots puros em CSS) */
   .comic-halftone-paper {
     background-image: radial-gradient(
-      rgba(8, 8, 8, 0.085) 1.15px,
-      transparent 1.15px
+      rgba(8, 8, 8, 0.09) 1.1px,
+      transparent 1.1px
     );
     background-size: 7px 7px;
   }
@@ -78,25 +78,27 @@
     background-size: 6px 6px;
   }
 
-  /* Painéis de quadrinhos */
+  /* Painéis de quadrinhos — cantos retos, borda nanquim firme, papel creme #F4F0E7 */
   .comic-panel {
-    @apply relative border-[3px] border-comic-ink bg-comic-paper text-comic-text;
-    background-image:
-      radial-gradient(circle at top right, rgba(201, 54, 50, 0.055), transparent 44%),
-      radial-gradient(circle at bottom left, rgba(230, 183, 71, 0.07), transparent 48%);
+    @apply relative rounded-none border-[3px] border-comic-ink bg-comic-paper text-comic-text;
+  }
+
+  .comic-panel-shadow {
+    @apply relative rounded-none border-[3px] border-comic-ink bg-comic-paper text-comic-text shadow-comic;
   }
 
   .comic-subpanel {
-    @apply relative border-2 border-comic-ink bg-comic-paper-bright text-comic-text shadow-comic-xs;
+    @apply relative rounded-[2px] border-2 border-comic-ink bg-comic-paper-bright text-comic-text shadow-comic-xs;
   }
 
-  /* Faixa vermelha clássica de seção */
+  /* Faixa vermelha clássica de título de quadro HQ (#C93632) */
   .comic-banner-red {
     @apply relative flex items-center justify-between border-b-[2.5px] border-comic-ink bg-comic-red px-3 py-1.5 text-white;
-    background-image:
-      linear-gradient(90deg, rgba(201, 54, 50, 1) 0%, rgba(201, 54, 50, 0.94) 68%, rgba(158, 36, 33, 0.96) 100%),
-      radial-gradient(rgba(8, 8, 8, 0.28) 1.2px, transparent 1.2px);
-    background-size: 100% 100%, 5px 5px;
+    background-image: radial-gradient(
+      rgba(8, 8, 8, 0.2) 1.1px,
+      transparent 1.1px
+    );
+    background-size: 6px 6px;
   }
 
   .comic-banner-title {
@@ -104,9 +106,9 @@
     text-shadow: 1.5px 1.5px 0px #080808;
   }
 
-  /* Caixa de legenda amarela inclinada */
+  /* Caixa de legenda amarela estilo HQ (#E6B747) */
   .comic-caption-yellow {
-    @apply border-2 border-comic-ink bg-comic-yellow text-comic-ink shadow-comic-xs;
+    @apply rounded-none border-2 border-comic-ink bg-comic-yellow text-comic-ink shadow-comic-xs;
     background-image: radial-gradient(
       rgba(158, 36, 33, 0.14) 1px,
       transparent 1px
@@ -114,12 +116,22 @@
     background-size: 6px 6px;
   }
 
-  /* Inputs em papel jornal */
+  /* Moldura dourada marcante para o card do jogador NA VEZ no Escudo do Mestre */
+  .comic-turn-gold-card {
+    border: 4px solid #d4af37 !important;
+    outline: 3px solid #080808;
+    box-shadow:
+      0 0 0 2px #e6b747,
+      6px 6px 0px #d4af37,
+      0 0 26px rgba(230, 183, 71, 0.55);
+  }
+
+  /* Inputs em papel de HQ */
   .comic-input {
     @apply w-full rounded-[2px] border-2 border-comic-ink bg-comic-paper-bright px-2.5 py-1.5 text-comic-text placeholder-[#7A7365] transition-colors focus:border-comic-red focus:bg-white focus:outline-none;
   }
 
-  /* Botões estilo HQ */
+  /* Botões estilo HQ com sombra dura deslocada */
   .comic-btn-red {
     @apply inline-flex items-center justify-center gap-1.5 rounded-[2px] border-2 border-comic-ink bg-comic-red px-3.5 py-1.5 font-display text-xs font-bold italic uppercase tracking-wider text-white shadow-comic-xs transition-all hover:bg-comic-red-dark active:translate-x-[1.5px] active:translate-y-[1.5px] active:shadow-none disabled:cursor-not-allowed disabled:opacity-50;
     text-shadow: 1px 1px 0px #080808;

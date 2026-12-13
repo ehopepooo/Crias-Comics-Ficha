@@ -65,6 +65,37 @@ export default function RegisterPage() {
           fill="#161012"
           d="M0 180V85h50V52h35v56h25V34h62v74h30V60h48v44h36V20h54v88h32V56h60v52h36V42h52v66h28V72h64v38h38V24h56v84h44V58h58v54h38V36h56v72h42V68h60v44h42V28h54v80h36V52h64v62h44V46h68v68h58V78h84v102H0z"
         />
+        <g fill="#E6B747" opacity="0.65">
+          <rect x="64" y="64" width="5" height="7" />
+          <rect x="74" y="64" width="5" height="7" />
+          <rect x="132" y="48" width="5" height="7" />
+          <rect x="142" y="62" width="5" height="7" />
+          <rect x="304" y="34" width="5" height="7" />
+          <rect x="314" y="48" width="5" height="7" />
+          <rect x="654" y="40" width="5" height="7" />
+          <rect x="664" y="54" width="5" height="7" />
+          <rect x="1084" y="42" width="5" height="7" />
+          <rect x="1094" y="58" width="5" height="7" />
+        </g>
+      </svg>
+
+      {/* Teia de canto */}
+      <svg
+        aria-hidden="true"
+        viewBox="0 0 220 220"
+        className="pointer-events-none fixed right-0 top-0 h-52 w-52 text-[#F4F0E7]/20"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.3"
+      >
+        <line x1="220" y1="0" x2="40" y2="220" />
+        <line x1="220" y1="0" x2="115" y2="220" />
+        <line x1="220" y1="0" x2="175" y2="220" />
+        <line x1="220" y1="0" x2="0" y2="120" />
+        <line x1="220" y1="0" x2="0" y2="45" />
+        <path d="M180 0 Q176 28 196 42 Q208 48 220 46" />
+        <path d="M135 0 Q135 50 170 76 Q194 94 220 92" />
+        <path d="M85 0 Q92 78 144 118 Q182 146 220 144" />
       </svg>
 
       <motion.div
@@ -251,6 +282,13 @@ export default function RegisterPage() {
               Fazer Login
             </Link>
           </div>
+        </div>
+
+        {/* Rodapé de Legenda Amarela */}
+        <div className="border-t-[2.5px] border-comic-ink bg-comic-yellow px-4 py-2 text-center comic-halftone-yellow">
+          <p className="font-display text-xs font-bold italic uppercase tracking-wider text-comic-ink">
+            GRANDES HERÓIS FAZEM GRANDES HISTÓRIAS!
+          </p>
         </div>
       </motion.div>
     </main>

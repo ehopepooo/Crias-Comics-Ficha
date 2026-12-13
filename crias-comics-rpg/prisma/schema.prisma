@@ -86,9 +86,10 @@ model Character {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  skills    Skill[]
-  attacks   Attack[]
-  abilities Ability[]
+  skills             Skill[]
+  attacks            Attack[]
+  abilities          Ability[]
+  combatParticipant  CombatParticipant?
 }
 
 model Skill {
@@ -132,4 +133,45 @@ model Ability {
   createdAt   DateTime  @default(now())
 
   @@index([characterId, order])
+}
+
+enum CombatParticipantType {
+  PLAYER
+  ENEMY
+}
+
+model CombatEncounter {
+  id                   String              @id @default(cuid())
+  key                  String              @unique @default("default")
+  isActive             Boolean             @default(false)
+  round                Int                 @default(1)
+  currentParticipantId String?
+  createdAt            DateTime            @default(now())
+  updatedAt            DateTime            @updatedAt
+  participants         CombatParticipant[]
+}
+
+model CombatParticipant {
+  id              String                @id @default(cuid())
+  encounterId     String
+  encounter       CombatEncounter       @relation(fields: [encounterId], references: [id], onDelete: Cascade)
+  type            CombatParticipantType
+  characterId     String?               @unique
+  character       Character?            @relation(fields: [characterId], references: [id], onDelete: Cascade)
+
+  // Campos utilizados para inimigos manuais (jogadores refletem a ficha Character ao vivo)
+  name            String                @default("")
+  fixedInitiative Int                   @default(0)
+  pvCurrent       Int                   @default(20)
+  pvMax           Int                   @default(20)
+  movement        Int                   @default(9)
+
+  // Campos de controle de iniciativa no combate (jogadores e inimigos)
+  initiativeRoll  Int                   @default(0)
+  tieBreakerOrder Int                   @default(0)
+
+  createdAt       DateTime              @default(now())
+  updatedAt       DateTime              @updatedAt
+
+  @@index([encounterId])
 }

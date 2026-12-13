@@ -1,8 +1,9 @@
 import { redirect } from "next/navigation";
 import { prisma } from "@/lib/prisma";
 import { getAuthenticatedUser } from "@/lib/auth-server";
+import { getOrSyncCombatEncounter } from "@/lib/combat-server";
 import { GmShieldClient } from "@/components/GmShieldClient";
-import type { GmCharacterCardDTO } from "@/types/rpg";
+import type { CombatEncounterDTO, GmCharacterCardDTO } from "@/types/rpg";
 
 export default async function GmShieldPage() {
   const user = await getAuthenticatedUser();
@@ -18,27 +19,32 @@ export default async function GmShieldPage() {
     redirect("/login");
   }
 
-  const rows = await prisma.character.findMany({
-    orderBy: [{ name: "asc" }],
-    select: {
-      id: true,
-      userId: true,
-      photoUrl: true,
-      name: true,
-      secretIdentity: true,
-      heroClass: true,
-      level: true,
-      velocidade: true,
-      defenseBonus: true,
-      pvCurrent: true,
-      pvMax: true,
-      ppCurrent: true,
-      ppMax: true,
-      fameLevel: true,
-      updatedAt: true,
-      user: { select: { username: true } },
-    },
-  });
+  const [rows, initialCombat] = await Promise.all([
+    prisma.character.findMany({
+      orderBy: [{ name: "asc" }],
+      select: {
+        id: true,
+        userId: true,
+        photoUrl: true,
+        name: true,
+        secretIdentity: true,
+        heroClass: true,
+        level: true,
+        velocidade: true,
+        defenseBonus: true,
+        movement: true,
+        flightMovement: true,
+        pvCurrent: true,
+        pvMax: true,
+        ppCurrent: true,
+        ppMax: true,
+        fameLevel: true,
+        updatedAt: true,
+        user: { select: { username: true } },
+      },
+    }),
+    getOrSyncCombatEncounter().catch((): CombatEncounterDTO | null => null),
+  ]);
 
   const initialCharacters: GmCharacterCardDTO[] = rows.map((row) => ({
     id: row.id,
@@ -51,6 +57,8 @@ export default async function GmShieldPage() {
     level: row.level,
     velocidade: row.velocidade,
     defenseBonus: row.defenseBonus,
+    movement: row.movement,
+    flightMovement: row.flightMovement,
     pvCurrent: row.pvCurrent,
     pvMax: row.pvMax,
     ppCurrent: row.ppCurrent,
@@ -62,6 +70,7 @@ export default async function GmShieldPage() {
   return (
     <GmShieldClient
       initialCharacters={initialCharacters}
+      initialCombat={initialCombat}
       gmUsername={user.username}
     />
   );

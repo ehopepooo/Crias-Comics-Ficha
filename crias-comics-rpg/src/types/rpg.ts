@@ -88,12 +88,43 @@ export interface GmCharacterCardDTO {
   level: number;
   velocidade: number;
   defenseBonus: number;
+  movement: number;
+  flightMovement: string;
   pvCurrent: number;
   pvMax: number;
   ppCurrent: number;
   ppMax: number;
   fameLevel: number;
   updatedAt: string;
+}
+
+export type CombatParticipantTypeKey = "PLAYER" | "ENEMY";
+
+export interface CombatParticipantDTO {
+  id: string;
+  encounterId: string;
+  type: CombatParticipantTypeKey;
+  characterId: string | null;
+  ownerUsername: string | null;
+  photoUrl: string | null;
+  name: string;
+  fixedInitiative: number;
+  initiativeRoll: number;
+  totalInitiative: number;
+  pvCurrent: number;
+  pvMax: number;
+  movement: number;
+  flightMovement: string;
+  tieBreakerOrder: number;
+}
+
+export interface CombatEncounterDTO {
+  id: string;
+  isActive: boolean;
+  round: number;
+  currentParticipantId: string | null;
+  updatedAt: string;
+  participants: CombatParticipantDTO[];
 }
 
 export type SaveStatus = "idle" | "saving" | "saved" | "error";

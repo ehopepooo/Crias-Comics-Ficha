@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { requireCharacterAccess } from "@/lib/auth-server";
+import { photoUrlSchema } from "@/lib/validation";
 
 const updateAttackSchema = z.object({
   name: z.string().trim().min(1).max(100).optional(),
@@ -11,6 +12,8 @@ const updateAttackSchema = z.object({
   range: z.string().trim().max(80).optional(),
   skillName: z.string().trim().max(60).optional(),
   description: z.string().trim().max(3000).optional(),
+  iconKey: z.string().trim().max(32).nullable().optional(),
+  imageUrl: photoUrlSchema.optional(),
 });
 
 export async function PATCH(
@@ -45,7 +48,15 @@ export async function PATCH(
     const [attack, updatedChar] = await prisma.$transaction([
       prisma.attack.update({
         where: { id: attackId },
-        data: parsed.data,
+        data: {
+          ...parsed.data,
+          ...(parsed.data.imageUrl !== undefined
+            ? { imageUrl: parsed.data.imageUrl || null }
+            : {}),
+          ...(parsed.data.iconKey !== undefined
+            ? { iconKey: parsed.data.iconKey || null }
+            : {}),
+        },
       }),
       prisma.character.update({
         where: { id },

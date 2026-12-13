@@ -1,16 +1,20 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import {
+  AlertCircle,
   ChevronDown,
   Edit3,
+  Image as ImageIcon,
+  Loader2,
   Pencil,
   Plus,
   Sparkles,
   Star,
   Swords,
   Trash2,
+  Upload,
   X,
 } from "lucide-react";
 import type { AbilityDTO, AttackDTO, CharacterFullDTO } from "@/types/rpg";
@@ -19,9 +23,31 @@ import {
   HERO_ATTRIBUTE_META,
   OFFICIAL_SKILLS,
 } from "@/lib/rpg-rules";
+import { COMIC_ICON_LIBRARY, ComicIconTile } from "@/lib/comic-icons";
+import { uploadCharacterMedia } from "@/lib/image-upload";
 import { ConfirmDeleteModal } from "@/components/HudChrome";
 
 type NavView = "combate" | "habilidades" | "historia" | "anotacoes";
+
+export interface AttackPayload {
+  name: string;
+  damage: string;
+  critValue: string;
+  damageType: string;
+  range: string;
+  skillName: string;
+  description: string;
+  iconKey?: string | null;
+  imageUrl?: string | null;
+}
+
+export interface AbilityPayload {
+  name: string;
+  ppCost: number;
+  description: string;
+  iconKey?: string | null;
+  imageUrl?: string | null;
+}
 
 interface NavigationColumnProps {
   character: CharacterFullDTO;
@@ -29,40 +55,16 @@ interface NavigationColumnProps {
     field: K,
     value: CharacterFullDTO[K]
   ) => void;
-  onAddAttack: (data: {
-    name: string;
-    damage: string;
-    critValue: string;
-    damageType: string;
-    range: string;
-    skillName: string;
-    description: string;
-  }) => Promise<void>;
+  onAddAttack: (data: AttackPayload) => Promise<void>;
   onUpdateAttack: (
     attackId: string,
-    data: Partial<{
-      name: string;
-      damage: string;
-      critValue: string;
-      damageType: string;
-      range: string;
-      skillName: string;
-      description: string;
-    }>
+    data: Partial<AttackPayload>
   ) => Promise<void>;
   onDeleteAttack: (attackId: string) => Promise<void>;
-  onAddAbility: (data: {
-    name: string;
-    ppCost: number;
-    description: string;
-  }) => Promise<void>;
+  onAddAbility: (data: AbilityPayload) => Promise<void>;
   onUpdateAbility: (
     abilityId: string,
-    data: Partial<{
-      name: string;
-      ppCost: number;
-      description: string;
-    }>
+    data: Partial<AbilityPayload>
   ) => Promise<void>;
   onDeleteAbility: (abilityId: string) => Promise<void>;
 }
@@ -94,8 +96,9 @@ const HISTORY_BLOCKS: {
   },
 ];
 
-function AttackComicIcon({ attack }: { attack: AttackDTO }) {
-  const combined = `${attack.name} ${attack.range} ${attack.damageType} ${attack.skillName}`.toLowerCase();
+function DefaultAttackComicIcon({ attack }: { attack: AttackDTO }) {
+  const combined =
+    `${attack.name} ${attack.range} ${attack.damageType} ${attack.skillName}`.toLowerCase();
   const isRanged =
     combined.includes("dist") ||
     combined.includes("mira") ||
@@ -121,7 +124,6 @@ function AttackComicIcon({ attack }: { attack: AttackDTO }) {
           stroke="#080808"
           strokeWidth="2"
         >
-          {/* Teia / Mira Radial HQ */}
           <line x1="24" y1="2" x2="24" y2="46" />
           <line x1="2" y1="24" x2="46" y2="24" />
           <line x1="8" y1="8" x2="40" y2="40" />
@@ -141,7 +143,6 @@ function AttackComicIcon({ attack }: { attack: AttackDTO }) {
 
   return (
     <div className="relative flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden border-2 border-comic-ink bg-comic-yellow comic-halftone-yellow">
-      {/* Impacto / Soco estilo HQ */}
       <svg viewBox="0 0 48 48" className="h-11 w-11">
         <polygon
           points="24,4 29,14 41,10 35,21 45,27 33,31 37,43 25,36 16,44 16,32 5,30 14,21 8,11 19,15"
@@ -159,6 +160,250 @@ function AttackComicIcon({ attack }: { attack: AttackDTO }) {
           strokeWidth="2"
         />
       </svg>
+    </div>
+  );
+}
+
+function AttackMediaBadge({ attack }: { attack: AttackDTO }) {
+  const [imgFailed, setImgFailed] = useState(false);
+
+  if (attack.imageUrl && !imgFailed) {
+    return (
+      <div className="h-12 w-12 shrink-0 overflow-hidden border-2 border-comic-ink bg-comic-ink">
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img
+          key={attack.imageUrl}
+          src={attack.imageUrl}
+          alt={attack.name}
+          onError={() => setImgFailed(true)}
+          className="h-full w-full object-cover"
+        />
+      </div>
+    );
+  }
+
+  if (attack.iconKey) {
+    return <ComicIconTile iconKey={attack.iconKey} size="lg" />;
+  }
+
+  return <DefaultAttackComicIcon attack={attack} />;
+}
+
+function AbilityMediaBadge({ ability }: { ability: AbilityDTO }) {
+  const [imgFailed, setImgFailed] = useState(false);
+
+  if (ability.imageUrl && !imgFailed) {
+    return (
+      <div className="h-11 w-11 shrink-0 overflow-hidden border-2 border-comic-ink bg-comic-ink">
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img
+          key={ability.imageUrl}
+          src={ability.imageUrl}
+          alt={ability.name}
+          onError={() => setImgFailed(true)}
+          className="h-full w-full object-cover"
+        />
+      </div>
+    );
+  }
+
+  if (ability.iconKey) {
+    return <ComicIconTile iconKey={ability.iconKey} size="md" />;
+  }
+
+  return (
+    <div className="flex h-10 w-10 shrink-0 items-center justify-center border-2 border-comic-ink bg-comic-paper comic-halftone-paper">
+      <Star className="h-6 w-6 fill-comic-yellow stroke-comic-ink stroke-[2]" />
+    </div>
+  );
+}
+
+function MediaIconPicker({
+  characterId,
+  kind,
+  iconKey,
+  imageUrl,
+  onChangeIconKey,
+  onChangeImageUrl,
+}: {
+  characterId: string;
+  kind: "attack" | "ability";
+  iconKey: string | null;
+  imageUrl: string | null;
+  onChangeIconKey: (next: string | null) => void;
+  onChangeImageUrl: (next: string | null) => void;
+}) {
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const [mode, setMode] = useState<"icon" | "image">(
+    imageUrl ? "image" : "icon"
+  );
+  const [uploading, setUploading] = useState(false);
+  const [uploadError, setUploadError] = useState<string | null>(null);
+
+  async function handleFileSelect(file: File | undefined) {
+    if (!file) return;
+    setUploadError(null);
+    setUploading(true);
+    try {
+      const url = await uploadCharacterMedia(characterId, file, kind);
+      onChangeImageUrl(url);
+    } catch (err) {
+      setUploadError(
+        err instanceof Error ? err.message : "Erro ao enviar imagem."
+      );
+    } finally {
+      setUploading(false);
+    }
+  }
+
+  return (
+    <div className="border-2 border-comic-ink bg-comic-paper-alt/60 p-3">
+      <div className="mb-2 flex items-center justify-between gap-2">
+        <span className="font-display text-xs font-bold uppercase tracking-wider text-comic-ink">
+          Ícone ou Imagem Personalizada
+        </span>
+        <div className="grid grid-cols-2 border-2 border-comic-ink bg-comic-ink gap-[1.5px]">
+          <button
+            type="button"
+            onClick={() => setMode("icon")}
+            className={`px-2 py-0.5 font-display text-[10px] font-bold uppercase tracking-wider transition-colors ${
+              mode === "icon"
+                ? "bg-comic-red text-white"
+                : "bg-comic-paper-bright text-comic-ink hover:bg-comic-yellow"
+            }`}
+          >
+            Ícones
+          </button>
+          <button
+            type="button"
+            onClick={() => setMode("image")}
+            className={`px-2 py-0.5 font-display text-[10px] font-bold uppercase tracking-wider transition-colors ${
+              mode === "image"
+                ? "bg-comic-red text-white"
+                : "bg-comic-paper-bright text-comic-ink hover:bg-comic-yellow"
+            }`}
+          >
+            Upload
+          </button>
+        </div>
+      </div>
+
+      {mode === "icon" ? (
+        <div className="space-y-2">
+          <div className="grid grid-cols-5 gap-1.5 sm:grid-cols-6">
+            {COMIC_ICON_LIBRARY.map((opt) => {
+              const { Icon } = opt;
+              const selected = !imageUrl && iconKey === opt.key;
+              return (
+                <button
+                  key={opt.key}
+                  type="button"
+                  title={opt.label}
+                  onClick={() => {
+                    onChangeImageUrl(null);
+                    onChangeIconKey(opt.key);
+                  }}
+                  className={`flex flex-col items-center gap-0.5 border-2 p-1 transition-all ${
+                    selected
+                      ? "border-comic-red bg-comic-yellow shadow-comic-xs"
+                      : "border-comic-ink/40 bg-comic-paper-bright hover:border-comic-ink hover:bg-comic-yellow/25"
+                  }`}
+                >
+                  <div
+                    className={`flex h-6 w-6 items-center justify-center border border-comic-ink ${opt.bgClass}`}
+                  >
+                    <Icon
+                      className={`h-3.5 w-3.5 stroke-[2.2] ${opt.iconClass}`}
+                    />
+                  </div>
+                  <span className="w-full truncate text-center text-[9px] font-bold text-comic-ink">
+                    {opt.label.split(" ")[0]}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+          {imageUrl && (
+            <p className="text-[11px] font-semibold text-comic-muted">
+              Atualmente usando imagem enviada. Clique em qualquer ícone acima
+              para substituir pela biblioteca.
+            </p>
+          )}
+        </div>
+      ) : (
+        <div className="space-y-2.5">
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept="image/jpeg,image/png,image/webp"
+            onChange={(e) => {
+              const f = e.target.files?.[0];
+              e.target.value = "";
+              void handleFileSelect(f);
+            }}
+            className="hidden"
+          />
+
+          <div className="flex items-center gap-3">
+            <div className="flex h-14 w-14 shrink-0 items-center justify-center overflow-hidden border-2 border-comic-ink bg-comic-paper-bright">
+              {imageUrl ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img
+                  src={imageUrl}
+                  alt="Prévia personalizada"
+                  className="h-full w-full object-cover"
+                />
+              ) : (
+                <ImageIcon className="h-6 w-6 text-comic-muted" />
+              )}
+            </div>
+
+            <div className="flex flex-1 flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled={uploading}
+                onClick={() => fileInputRef.current?.click()}
+                className="comic-btn-yellow py-1.5 text-[11px]"
+              >
+                {uploading ? (
+                  <>
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    Enviando...
+                  </>
+                ) : (
+                  <>
+                    <Upload className="h-3.5 w-3.5" />
+                    {imageUrl ? "Substituir Imagem" : "Enviar Imagem"}
+                  </>
+                )}
+              </button>
+
+              {imageUrl && (
+                <button
+                  type="button"
+                  disabled={uploading}
+                  onClick={() => onChangeImageUrl(null)}
+                  className="comic-btn-danger py-1.5 text-[11px]"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  Remover
+                </button>
+              )}
+
+              <p className="w-full text-[10px] font-semibold text-comic-muted">
+                JPG, PNG ou WebP até 5 MB • salvo em nuvem (Supabase Storage)
+              </p>
+            </div>
+          </div>
+
+          {uploadError && (
+            <div className="flex items-center gap-1.5 border-2 border-comic-ink bg-comic-red/15 px-2.5 py-1.5 text-xs font-semibold text-comic-red-dark">
+              <AlertCircle className="h-3.5 w-3.5 shrink-0 text-comic-red" />
+              <span>{uploadError}</span>
+            </div>
+          )}
+        </div>
+      )}
     </div>
   );
 }
@@ -191,6 +436,8 @@ export function NavigationColumn({
   const [atkRange, setAtkRange] = useState("Corpo a corpo");
   const [atkSkill, setAtkSkill] = useState("Briga");
   const [atkDesc, setAtkDesc] = useState("");
+  const [atkIconKey, setAtkIconKey] = useState<string | null>("swords");
+  const [atkImageUrl, setAtkImageUrl] = useState<string | null>(null);
   const [savingAttack, setSavingAttack] = useState(false);
 
   // Modal de Habilidade
@@ -199,6 +446,8 @@ export function NavigationColumn({
   const [abName, setAbName] = useState("");
   const [abPpCost, setAbPpCost] = useState("0");
   const [abDesc, setAbDesc] = useState("");
+  const [abIconKey, setAbIconKey] = useState<string | null>("star");
+  const [abImageUrl, setAbImageUrl] = useState<string | null>(null);
   const [savingAbility, setSavingAbility] = useState(false);
 
   // Modal Obrigatório de Confirmação de Exclusão
@@ -209,7 +458,7 @@ export function NavigationColumn({
   } | null>(null);
   const [deleting, setDeleting] = useState(false);
 
-  // Mapa rápido de totais de perícia para o selo amarelo de ataque (+8, etc.)
+  // Mapa rápido de totais de perícia para o selo amarelo de ataque
   const skillTotalsByName = useMemo(() => {
     const map = new Map<string, number>();
     for (const s of character.skills) {
@@ -247,6 +496,8 @@ export function NavigationColumn({
     setAtkRange("Corpo a corpo");
     setAtkSkill("Briga");
     setAtkDesc("");
+    setAtkIconKey("swords");
+    setAtkImageUrl(null);
     setAttackModalOpen(true);
   }
 
@@ -259,6 +510,8 @@ export function NavigationColumn({
     setAtkRange(atk.range);
     setAtkSkill(atk.skillName);
     setAtkDesc(atk.description);
+    setAtkIconKey(atk.iconKey);
+    setAtkImageUrl(atk.imageUrl);
     setAttackModalOpen(true);
   }
 
@@ -267,7 +520,7 @@ export function NavigationColumn({
     if (!atkName.trim()) return;
     setSavingAttack(true);
     try {
-      const payload = {
+      const payload: AttackPayload = {
         name: atkName.trim(),
         damage: atkDamage.trim(),
         critValue: atkCrit.trim() || "20",
@@ -275,6 +528,8 @@ export function NavigationColumn({
         range: atkRange.trim() || "Corpo a corpo",
         skillName: atkSkill.trim() || "Briga",
         description: atkDesc.trim(),
+        iconKey: atkIconKey,
+        imageUrl: atkImageUrl,
       };
       if (editingAttack) {
         await onUpdateAttack(editingAttack.id, payload);
@@ -292,6 +547,8 @@ export function NavigationColumn({
     setAbName("");
     setAbPpCost("0");
     setAbDesc("");
+    setAbIconKey("star");
+    setAbImageUrl(null);
     setAbilityModalOpen(true);
   }
 
@@ -300,6 +557,8 @@ export function NavigationColumn({
     setAbName(ab.name);
     setAbPpCost(String(ab.ppCost));
     setAbDesc(ab.description);
+    setAbIconKey(ab.iconKey);
+    setAbImageUrl(ab.imageUrl);
     setAbilityModalOpen(true);
   }
 
@@ -308,10 +567,12 @@ export function NavigationColumn({
     if (!abName.trim()) return;
     setSavingAbility(true);
     try {
-      const payload = {
+      const payload: AbilityPayload = {
         name: abName.trim(),
         ppCost: Math.max(0, parseInt(abPpCost, 10) || 0),
         description: abDesc.trim(),
+        iconKey: abIconKey,
+        imageUrl: abImageUrl,
       };
       if (editingAbility) {
         await onUpdateAbility(editingAbility.id, payload);
@@ -339,17 +600,22 @@ export function NavigationColumn({
     }
   }
 
-  const navTabs: { id: NavView; label: string }[] = [
-    { id: "combate", label: "COMBATE" },
-    { id: "habilidades", label: "HABILIDADES" },
-    { id: "historia", label: "HISTÓRIA" },
+  const navTabs: { id: NavView; label: string; count?: number }[] = [
+    { id: "combate", label: "COMBATE", count: character.attacks.length },
+    {
+      id: "habilidades",
+      label: "HABILIDADES",
+      count: character.abilities.length,
+    },
     { id: "anotacoes", label: "ANOTAÇÕES" },
+    { id: "historia", label: "HISTÓRIA" },
   ];
 
+  // Cada aba exibe exclusivamente sua própria seção — sem duplicação!
   const showAttacks = activeView === "combate";
-  const showAbilities = activeView === "combate" || activeView === "habilidades";
-  const showNotes = activeView === "combate" || activeView === "anotacoes";
-  const showHistory = activeView === "combate" || activeView === "historia";
+  const showAbilities = activeView === "habilidades";
+  const showNotes = activeView === "anotacoes";
+  const showHistory = activeView === "historia";
 
   return (
     <section
@@ -377,13 +643,26 @@ export function NavigationColumn({
                   : "bg-comic-paper text-comic-ink hover:bg-comic-yellow"
               }`}
             >
-              <span className="block truncate">{tab.label}</span>
+              <span className="inline-flex max-w-full items-center justify-center gap-1 truncate">
+                <span className="truncate">{tab.label}</span>
+                {tab.count !== undefined && (
+                  <span
+                    className={`border border-comic-ink px-1 py-0 text-[10px] not-italic leading-tight ${
+                      active
+                        ? "bg-comic-yellow text-comic-ink"
+                        : "bg-comic-paper-alt text-comic-ink"
+                    }`}
+                  >
+                    {tab.count}
+                  </span>
+                )}
+              </span>
             </button>
           );
         })}
       </div>
 
-      {/* PAINEL DE ATAQUES */}
+      {/* ABA 1: COMBATE (ATAQUES E TÉCNICAS) */}
       {showAttacks && (
         <div className="comic-panel overflow-hidden">
           <div className="comic-banner-red">
@@ -391,7 +670,7 @@ export function NavigationColumn({
             <button
               type="button"
               onClick={openNewAttackModal}
-              className="comic-btn-yellow py-0.5 px-2 text-[11px]"
+              className="comic-btn-yellow px-2 py-0.5 text-[11px]"
             >
               <Plus className="h-3.5 w-3.5 stroke-[2.6]" />
               Adicionar
@@ -400,7 +679,7 @@ export function NavigationColumn({
 
           <div className="space-y-2 p-2.5">
             {character.attacks.length === 0 ? (
-              <div className="border-2 border-dashed border-comic-ink/45 bg-comic-paper-bright px-4 py-6 text-center">
+              <div className="border-2 border-dashed border-comic-ink/45 bg-comic-paper-bright px-4 py-8 text-center">
                 <Swords className="mx-auto mb-1.5 h-7 w-7 text-comic-red/70" />
                 <p className="font-display text-sm font-bold uppercase text-comic-ink">
                   Nenhum ataque registrado
@@ -440,10 +719,8 @@ export function NavigationColumn({
                       }}
                       className="flex cursor-pointer items-center gap-2.5 p-2.5"
                     >
-                      {/* Ícone Ilustrado HQ à Esquerda */}
-                      <AttackComicIcon attack={atk} />
+                      <AttackMediaBadge attack={atk} />
 
-                      {/* Nome, Alcance, Dano e Descrição Curta no Centro */}
                       <div className="min-w-0 flex-1">
                         <h4 className="truncate font-sans text-sm font-extrabold leading-tight text-comic-ink">
                           {atk.name}
@@ -462,7 +739,6 @@ export function NavigationColumn({
                         )}
                       </div>
 
-                      {/* Selo Amarelo Inclinado (+8) + Chevron */}
                       <div className="flex shrink-0 items-center gap-1.5">
                         <div
                           title={`Bônus de ${atk.skillName}: ${badgeText}`}
@@ -480,7 +756,6 @@ export function NavigationColumn({
                       </div>
                     </div>
 
-                    {/* Gaveta Expandida */}
                     <AnimatePresence initial={false}>
                       {expanded && (
                         <motion.div
@@ -565,7 +840,7 @@ export function NavigationColumn({
         </div>
       )}
 
-      {/* PAINEL DE HABILIDADES */}
+      {/* ABA 2: HABILIDADES (PODERES E TÉCNICAS ESPECIAIS) */}
       {showAbilities && (
         <div className="comic-panel overflow-hidden">
           <div className="comic-banner-red">
@@ -573,7 +848,7 @@ export function NavigationColumn({
             <button
               type="button"
               onClick={openNewAbilityModal}
-              className="comic-btn-yellow py-0.5 px-2 text-[11px]"
+              className="comic-btn-yellow px-2 py-0.5 text-[11px]"
             >
               <Plus className="h-3.5 w-3.5 stroke-[2.6]" />
               Adicionar
@@ -582,7 +857,7 @@ export function NavigationColumn({
 
           <div className="space-y-2 p-2.5">
             {character.abilities.length === 0 ? (
-              <div className="border-2 border-dashed border-comic-ink/45 bg-comic-paper-bright px-4 py-6 text-center">
+              <div className="border-2 border-dashed border-comic-ink/45 bg-comic-paper-bright px-4 py-8 text-center">
                 <Sparkles className="mx-auto mb-1.5 h-7 w-7 text-comic-blue/75" />
                 <p className="font-display text-sm font-bold uppercase text-comic-ink">
                   Nenhuma habilidade registrada
@@ -614,12 +889,8 @@ export function NavigationColumn({
                       }}
                       className="flex cursor-pointer items-center gap-2.5 p-2.5"
                     >
-                      {/* Estrela HQ */}
-                      <div className="flex h-10 w-10 shrink-0 items-center justify-center border-2 border-comic-ink bg-comic-paper comic-halftone-paper">
-                        <Star className="h-6 w-6 fill-comic-yellow stroke-comic-ink stroke-[2]" />
-                      </div>
+                      <AbilityMediaBadge ability={ab} />
 
-                      {/* Nome + Resumo */}
                       <div className="min-w-0 flex-1">
                         <h4 className="truncate font-sans text-sm font-extrabold leading-tight text-comic-ink">
                           {ab.name}
@@ -631,7 +902,6 @@ export function NavigationColumn({
                         )}
                       </div>
 
-                      {/* Custo em PP + Chevron */}
                       <div className="flex shrink-0 items-center gap-1.5">
                         <span className="border-2 border-comic-ink bg-comic-blue px-2 py-0.5 font-display text-xs font-bold uppercase tracking-wide text-white shadow-comic-xs">
                           {ab.ppCost} PP
@@ -694,7 +964,7 @@ export function NavigationColumn({
         </div>
       )}
 
-      {/* PAINEL NARRATIVO: ANOTAÇÕES */}
+      {/* ABA 3: ANOTAÇÕES (INFORMAÇÕES GERAIS) */}
       {showNotes && (
         <div className="comic-panel overflow-hidden">
           <div className="comic-banner-red">
@@ -709,17 +979,18 @@ export function NavigationColumn({
           <div className="p-2.5">
             <textarea
               id="narrative-notes"
-              rows={activeView === "anotacoes" ? 14 : 3}
+              data-sync-field="notes"
+              rows={16}
               value={character.notes}
               onChange={(e) => onFieldChange("notes", e.target.value)}
               placeholder="Contatos, pistas, equipamentos táticos e anotações de sessão..."
-              className="w-full resize-y border border-transparent bg-transparent p-1 font-sans text-xs leading-relaxed text-comic-ink placeholder-[#8A8273] transition-colors focus:border-comic-ink focus:bg-white focus:outline-none sm:text-[13px]"
+              className="w-full resize-y border border-transparent bg-transparent p-1.5 font-sans text-xs leading-relaxed text-comic-ink placeholder-[#8A8273] transition-colors focus:border-comic-ink focus:bg-white focus:outline-none sm:text-[13px]"
             />
           </div>
         </div>
       )}
 
-      {/* PAINÉIS NARRATIVOS: PERSONALIDADE, APARÊNCIA, BACKGROUND, OBJETIVO */}
+      {/* ABA 4: HISTÓRIA (PERSONALIDADE, APARÊNCIA, BACKGROUND, OBJETIVO) */}
       {showHistory &&
         HISTORY_BLOCKS.map((block) => (
           <div key={block.field} className="comic-panel overflow-hidden">
@@ -735,11 +1006,12 @@ export function NavigationColumn({
             <div className="p-2.5">
               <textarea
                 id={`narrative-${block.field}`}
-                rows={activeView === "historia" ? 4 : 2}
+                data-sync-field={block.field}
+                rows={4}
                 value={character[block.field]}
                 onChange={(e) => onFieldChange(block.field, e.target.value)}
                 placeholder={block.placeholder}
-                className="w-full resize-y border border-transparent bg-transparent p-1 font-sans text-xs leading-relaxed text-comic-ink placeholder-[#8A8273] transition-colors focus:border-comic-ink focus:bg-white focus:outline-none sm:text-[13px]"
+                className="w-full resize-y border border-transparent bg-transparent p-1.5 font-sans text-xs leading-relaxed text-comic-ink placeholder-[#8A8273] transition-colors focus:border-comic-ink focus:bg-white focus:outline-none sm:text-[13px]"
               />
             </div>
           </div>
@@ -793,6 +1065,15 @@ export function NavigationColumn({
                     className="comic-input text-sm"
                   />
                 </div>
+
+                <MediaIconPicker
+                  characterId={character.id}
+                  kind="attack"
+                  iconKey={atkIconKey}
+                  imageUrl={atkImageUrl}
+                  onChangeIconKey={setAtkIconKey}
+                  onChangeImageUrl={setAtkImageUrl}
+                />
 
                 <div className="grid grid-cols-2 gap-3">
                   <div>
@@ -973,6 +1254,15 @@ export function NavigationColumn({
                     />
                   </div>
                 </div>
+
+                <MediaIconPicker
+                  characterId={character.id}
+                  kind="ability"
+                  iconKey={abIconKey}
+                  imageUrl={abImageUrl}
+                  onChangeIconKey={setAbIconKey}
+                  onChangeImageUrl={setAbImageUrl}
+                />
 
                 <div>
                   <label className="mb-1 block font-display text-xs font-bold uppercase tracking-wider text-comic-ink">

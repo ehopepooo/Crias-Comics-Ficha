@@ -17,6 +17,7 @@ export async function getOrSyncCombatEncounter(): Promise<CombatEncounterDTO> {
 
   const [allCharacters, existingParticipants] = await Promise.all([
     prisma.character.findMany({
+      where: { inCampaign: true },
       orderBy: [{ name: "asc" }],
       select: {
         id: true,
@@ -43,6 +44,7 @@ export async function getOrSyncCombatEncounter(): Promise<CombatEncounterDTO> {
             movement: true,
             flightMovement: true,
             photoUrl: true,
+            inCampaign: true,
             user: { select: { username: true } },
           },
         },
@@ -102,6 +104,7 @@ export async function getOrSyncCombatEncounter(): Promise<CombatEncounterDTO> {
                 movement: true,
                 flightMovement: true,
                 photoUrl: true,
+                inCampaign: true,
                 user: { select: { username: true } },
               },
             },
@@ -110,7 +113,7 @@ export async function getOrSyncCombatEncounter(): Promise<CombatEncounterDTO> {
       : existingParticipants;
 
   const mapped: CombatParticipantDTO[] = finalParticipants
-    .filter((p) => p.type === "ENEMY" || Boolean(p.character))
+    .filter((p) => p.type === "ENEMY" || Boolean(p.character && p.character.inCampaign))
     .map((p) => {
       if (p.type === "PLAYER" && p.character) {
         const fixed = p.character.velocidade;

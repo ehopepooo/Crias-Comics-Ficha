@@ -2,11 +2,14 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { requireCharacterAccess } from "@/lib/auth-server";
+import { photoUrlSchema } from "@/lib/validation";
 
 const createAbilitySchema = z.object({
   name: z.string().trim().min(1, "Informe o nome da habilidade.").max(100),
   ppCost: z.coerce.number().int().min(0).max(9999).default(0),
   description: z.string().trim().max(4000).default(""),
+  iconKey: z.string().trim().max(32).nullable().optional(),
+  imageUrl: photoUrlSchema.optional(),
 });
 
 export async function POST(
@@ -38,6 +41,8 @@ export async function POST(
         data: {
           characterId: id,
           ...parsed.data,
+          iconKey: parsed.data.iconKey || null,
+          imageUrl: parsed.data.imageUrl || null,
           order: (last?.order ?? -1) + 1,
         },
       }),

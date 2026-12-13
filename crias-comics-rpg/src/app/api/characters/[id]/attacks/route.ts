@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { requireCharacterAccess } from "@/lib/auth-server";
+import { photoUrlSchema } from "@/lib/validation";
 
 const createAttackSchema = z.object({
   name: z.string().trim().min(1, "Informe o nome do ataque.").max(100),
@@ -11,6 +12,8 @@ const createAttackSchema = z.object({
   range: z.string().trim().max(80).default("Corpo a corpo"),
   skillName: z.string().trim().max(60).default("Briga"),
   description: z.string().trim().max(3000).default(""),
+  iconKey: z.string().trim().max(32).nullable().optional(),
+  imageUrl: photoUrlSchema.optional(),
 });
 
 export async function POST(
@@ -42,6 +45,8 @@ export async function POST(
         data: {
           characterId: id,
           ...parsed.data,
+          iconKey: parsed.data.iconKey || null,
+          imageUrl: parsed.data.imageUrl || null,
           order: (last?.order ?? -1) + 1,
         },
       }),

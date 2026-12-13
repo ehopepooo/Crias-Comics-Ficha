@@ -1,15 +1,18 @@
 "use client";
 
-import React, { useRef, useState } from "react";
+import React, { useEffect, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import {
+  AlertTriangle,
   Award,
   ChevronsRight,
   Footprints,
   Heart,
   HelpCircle,
+  Plus,
   Shield,
   Star,
+  Trash2,
   Wind,
   X,
   Zap,
@@ -18,6 +21,7 @@ import type {
   CharacterFullDTO,
   HeroAttributeKey,
   HeroClassKey,
+  ResistanceDTO,
 } from "@/types/rpg";
 import {
   calculateBaseDefense,
@@ -30,6 +34,7 @@ import {
   HEROISM_TUTORIAL_TEXT,
   HEROISM_TUTORIAL_TITLE,
 } from "@/lib/rpg-rules";
+import { COMIC_ICON_LIBRARY, getComicIcon } from "@/lib/comic-icons";
 import { HeroAvatar, TechCorners } from "@/components/HudChrome";
 
 interface GeneralColumnProps {
@@ -39,39 +44,49 @@ interface GeneralColumnProps {
     value: CharacterFullDTO[K]
   ) => void;
   onOpenPhotoModal: () => void;
-}
-
-function getComicFameBadgeStyle(fameLevel: number): string {
-  const clamped = Math.max(0, Math.min(10, Math.floor(fameLevel)));
-  if (clamped <= 1) {
-    return "bg-comic-paper-alt text-comic-ink";
-  }
-  if (clamped <= 3) {
-    return "bg-[#D9EDD8] text-[#14532D]";
-  }
-  if (clamped <= 5) {
-    return "bg-[#D9E7F4] text-[#1B3A57]";
-  }
-  if (clamped <= 7) {
-    return "bg-comic-blue text-white";
-  }
-  if (clamped <= 9) {
-    return "bg-comic-red text-white";
-  }
-  return "bg-comic-yellow text-comic-ink";
+  onAddResistance: (data: {
+    damageType: string;
+    value: number;
+    iconKey: string;
+  }) => Promise<void>;
+  onUpdateResistance: (
+    resistanceId: string,
+    data: Partial<{ damageType: string; value: number; iconKey: string }>
+  ) => Promise<void>;
+  onDeleteResistance: (resistanceId: string) => Promise<void>;
 }
 
 export function GeneralColumn({
   character,
   onFieldChange,
   onOpenPhotoModal,
+  onAddResistance,
+  onUpdateResistance,
+  onDeleteResistance,
 }: GeneralColumnProps) {
   const [activeAttributeModal, setActiveAttributeModal] =
     useState<HeroAttributeKey | null>(null);
   const [heroismModalOpen, setHeroismModalOpen] = useState(false);
 
-  const resistanceBarRef = useRef<HTMLDivElement | null>(null);
-  const draggingResistanceRef = useRef(false);
+  // Estado local de rascunho para digitar números negativos facilmente na Fama
+  const [fameDraft, setFameDraft] = useState(String(character.fameLevel));
+  const [fameFocused, setFameFocused] = useState(false);
+
+  useEffect(() => {
+    if (!fameFocused) {
+      setFameDraft(String(character.fameLevel));
+    }
+  }, [character.fameLevel, fameFocused]);
+
+  // Modal CRUD de Resistências
+  const [resModalOpen, setResModalOpen] = useState(false);
+  const [editingResistance, setEditingResistance] =
+    useState<ResistanceDTO | null>(null);
+  const [resDamageType, setResDamageType] = useState("");
+  const [resValue, setResValue] = useState("5");
+  const [resIconKey, setResIconKey] = useState("flame");
+  const [savingRes, setSavingRes] = useState(false);
+  const [deletingRes, setDeletingRes] = useState(false);
 
   const pvPct = Math.max(
     0,
@@ -80,6 +95,8 @@ export function GeneralColumn({
       Math.round((character.pvCurrent / Math.max(1, character.pvMax)) * 100)
     )
   );
+  const pvTemp = Math.max(0, character.pvCurrent - character.pvMax);
+
   const ppPct = Math.max(
     0,
     Math.min(
@@ -87,6 +104,7 @@ export function GeneralColumn({
       Math.round((character.ppCurrent / Math.max(1, character.ppMax)) * 100)
     )
   );
+  const ppTemp = Math.max(0, character.ppCurrent - character.ppMax);
 
   const baseDefense = calculateBaseDefense(character.velocidade);
   const finalDefense = calculateFinalDefense(
@@ -95,39 +113,74 @@ export function GeneralColumn({
   );
   const initiative = calculateInitiative(character.velocidade);
   const fameCategory = getFameCategory(character.fameLevel);
-  const fameBadgeComicClass = getComicFameBadgeStyle(character.fameLevel);
 
-  function updateResistanceFromClientX(clientX: number) {
-    const bar = resistanceBarRef.current;
-    if (!bar) return;
-    const rect = bar.getBoundingClientRect();
-    const ratio = (clientX - rect.left) / Math.max(1, rect.width);
-    const clamped = Math.max(0, Math.min(100, Math.round(ratio * 100)));
-    onFieldChange("resistance", clamped);
+  function adjustPv(delta: number) {
+    const next = Math.max(0, Math.min(99999, character.pvCurrent + delta));
+    onFieldChange("pvCurrent", next);
   }
 
-  function handleResistancePointerDown(e: React.PointerEvent<HTMLDivElement>) {
-    draggingResistanceRef.current = true;
-    e.currentTarget.setPointerCapture(e.pointerId);
-    updateResistanceFromClientX(e.clientX);
+  function adjustPp(delta: number) {
+    const next = Math.max(0, Math.min(99999, character.ppCurrent + delta));
+    onFieldChange("ppCurrent", next);
   }
 
-  function handleResistancePointerMove(e: React.PointerEvent<HTMLDivElement>) {
-    if (!draggingResistanceRef.current) return;
-    updateResistanceFromClientX(e.clientX);
-  }
-
-  function handleResistancePointerUp(e: React.PointerEvent<HTMLDivElement>) {
-    if (draggingResistanceRef.current) {
-      draggingResistanceRef.current = false;
-      e.currentTarget.releasePointerCapture(e.pointerId);
-    }
+  function adjustFame(delta: number) {
+    const next = Math.max(-10, Math.min(10, character.fameLevel + delta));
+    onFieldChange("fameLevel", next);
   }
 
   function toggleHeroismDot(index: number) {
     const bit = 1 << index;
     const nextMask = character.heroismMask ^ bit;
     onFieldChange("heroismMask", nextMask);
+  }
+
+  function openNewResistanceModal() {
+    setEditingResistance(null);
+    setResDamageType("");
+    setResValue("5");
+    setResIconKey("flame");
+    setResModalOpen(true);
+  }
+
+  function openEditResistanceModal(res: ResistanceDTO) {
+    setEditingResistance(res);
+    setResDamageType(res.damageType);
+    setResValue(String(res.value));
+    setResIconKey(res.iconKey || "shield");
+    setResModalOpen(true);
+  }
+
+  async function handleResistanceSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    if (!resDamageType.trim()) return;
+    setSavingRes(true);
+    try {
+      const payload = {
+        damageType: resDamageType.trim(),
+        value: Math.max(0, Math.min(9999, parseInt(resValue, 10) || 0)),
+        iconKey: resIconKey || "shield",
+      };
+      if (editingResistance) {
+        await onUpdateResistance(editingResistance.id, payload);
+      } else {
+        await onAddResistance(payload);
+      }
+      setResModalOpen(false);
+    } finally {
+      setSavingRes(false);
+    }
+  }
+
+  async function handleDeleteEditingResistance() {
+    if (!editingResistance) return;
+    setDeletingRes(true);
+    try {
+      await onDeleteResistance(editingResistance.id);
+      setResModalOpen(false);
+    } finally {
+      setDeletingRes(false);
+    }
   }
 
   const activeAttrInfo = activeAttributeModal
@@ -181,6 +234,7 @@ export function GeneralColumn({
             <div className="border-b-2 border-comic-ink pb-1">
               <input
                 type="text"
+                data-sync-field="name"
                 aria-label="Nome do Herói"
                 value={character.name}
                 onChange={(e) => onFieldChange("name", e.target.value)}
@@ -199,6 +253,7 @@ export function GeneralColumn({
               </label>
               <input
                 id="hero-secret-identity"
+                data-sync-field="secretIdentity"
                 type="text"
                 value={character.secretIdentity}
                 onChange={(e) =>
@@ -220,6 +275,7 @@ export function GeneralColumn({
                 </label>
                 <select
                   id="hero-class"
+                  data-sync-field="heroClass"
                   value={character.heroClass}
                   onChange={(e) =>
                     onFieldChange("heroClass", e.target.value as HeroClassKey)
@@ -247,6 +303,7 @@ export function GeneralColumn({
                 </label>
                 <input
                   id="hero-level"
+                  data-sync-field="level"
                   type="number"
                   min={1}
                   max={20}
@@ -298,6 +355,7 @@ export function GeneralColumn({
 
                 <input
                   type="number"
+                  data-sync-field={meta.field}
                   aria-label={meta.label}
                   value={val}
                   onChange={(e) => {
@@ -321,9 +379,8 @@ export function GeneralColumn({
         </div>
       </div>
 
-      {/* 3. PONTOS DE VIDA (PV) */}
+      {/* 3. PONTOS DE VIDA (PV) — Com controles -5, -1, +1, +5 e suporte a PV temporário */}
       <div className="comic-panel flex overflow-hidden">
-        {/* Ícone Coração em Quadro Bordado */}
         <div className="flex w-12 shrink-0 items-center justify-center border-r-[2.5px] border-comic-ink bg-comic-red comic-halftone-red sm:w-14">
           <Heart className="h-7 w-7 fill-comic-red stroke-comic-ink stroke-[2.2] drop-shadow-[1px_1px_0_#FAF7F0]" />
         </div>
@@ -333,66 +390,105 @@ export function GeneralColumn({
             <span className="comic-banner-title text-xs sm:text-[13px]">
               PONTOS DE VIDA (PV)
             </span>
+            {pvTemp > 0 && (
+              <span className="border border-comic-ink bg-comic-yellow px-1.5 py-0.5 font-display text-[10px] font-bold uppercase leading-none text-comic-ink">
+                +{pvTemp} TEMP
+              </span>
+            )}
           </div>
 
-          <div className="flex items-center gap-2.5 bg-comic-paper px-2.5 py-2">
-            {/* Barra Verde Vibrante Estilo HQ */}
-            <div className="relative h-4 flex-1 overflow-hidden border-2 border-comic-ink bg-comic-charcoal">
-              <motion.div
-                initial={false}
-                animate={{ width: `${pvPct}%` }}
-                transition={{ type: "spring", stiffness: 220, damping: 26 }}
-                className="relative h-full bg-comic-green"
-              >
-                <div
-                  aria-hidden="true"
-                  className="absolute inset-x-0 top-0 h-[3px] bg-[#64DF83]"
+          <div className="flex flex-col gap-1.5 bg-comic-paper px-2.5 py-2">
+            <div className="flex items-center gap-2.5">
+              {/* Barra Verde travada em 100% quando excede máximo */}
+              <div className="relative h-4 flex-1 overflow-hidden border-2 border-comic-ink bg-comic-charcoal">
+                <motion.div
+                  initial={false}
+                  animate={{ width: `${pvPct}%` }}
+                  transition={{ type: "spring", stiffness: 220, damping: 26 }}
+                  className="relative h-full bg-comic-green"
+                >
+                  <div
+                    aria-hidden="true"
+                    className="absolute inset-x-0 top-0 h-[3px] bg-[#64DF83]"
+                  />
+                </motion.div>
+              </div>
+
+              {/* Leitura Editável Atual / Máximo */}
+              <div className="flex shrink-0 items-center gap-0.5 font-display text-sm font-bold tabular-nums text-comic-ink">
+                <input
+                  type="number"
+                  data-sync-field="pvCurrent"
+                  min={0}
+                  max={99999}
+                  aria-label="PV Atual"
+                  value={character.pvCurrent}
+                  onChange={(e) => {
+                    const n = parseInt(e.target.value, 10);
+                    if (!Number.isNaN(n)) {
+                      onFieldChange(
+                        "pvCurrent",
+                        Math.max(0, Math.min(99999, n))
+                      );
+                    }
+                  }}
+                  className={`w-12 border bg-comic-paper-bright px-1 py-0.5 text-center font-display text-sm font-bold focus:border-comic-red focus:bg-white focus:outline-none ${
+                    pvTemp > 0
+                      ? "border-comic-green text-[#186A3B]"
+                      : "border-comic-ink/40 text-comic-ink"
+                  }`}
                 />
-              </motion.div>
+                <span className="px-0.5 text-comic-muted">/</span>
+                <input
+                  type="number"
+                  data-sync-field="pvMax"
+                  min={1}
+                  max={99999}
+                  aria-label="PV Máximo"
+                  value={character.pvMax}
+                  onChange={(e) => {
+                    const n = parseInt(e.target.value, 10);
+                    if (!Number.isNaN(n)) {
+                      onFieldChange("pvMax", Math.max(1, Math.min(99999, n)));
+                    }
+                  }}
+                  className="w-12 border border-comic-ink/40 bg-comic-paper-bright px-1 py-0.5 text-center font-display text-sm font-bold text-comic-muted focus:border-comic-red focus:bg-white focus:text-comic-ink focus:outline-none"
+                />
+              </div>
             </div>
 
-            {/* Leitura Editável Atual / Máximo */}
-            <div className="flex shrink-0 items-center gap-0.5 font-display text-sm font-bold tabular-nums text-comic-ink">
-              <input
-                type="number"
-                min={0}
-                max={99999}
-                aria-label="PV Atual"
-                value={character.pvCurrent}
-                onChange={(e) => {
-                  const n = parseInt(e.target.value, 10);
-                  if (!Number.isNaN(n)) {
-                    onFieldChange(
-                      "pvCurrent",
-                      Math.max(0, Math.min(99999, n))
-                    );
-                  }
-                }}
-                className="w-11 border border-comic-ink/40 bg-comic-paper-bright px-1 py-0.5 text-center font-display text-sm font-bold text-comic-ink focus:border-comic-red focus:bg-white focus:outline-none"
-              />
-              <span className="px-0.5 text-comic-muted">/</span>
-              <input
-                type="number"
-                min={1}
-                max={99999}
-                aria-label="PV Máximo"
-                value={character.pvMax}
-                onChange={(e) => {
-                  const n = parseInt(e.target.value, 10);
-                  if (!Number.isNaN(n)) {
-                    onFieldChange("pvMax", Math.max(1, Math.min(99999, n)));
-                  }
-                }}
-                className="w-11 border border-comic-ink/40 bg-comic-paper-bright px-1 py-0.5 text-center font-display text-sm font-bold text-comic-muted focus:border-comic-red focus:bg-white focus:text-comic-ink focus:outline-none"
-              />
+            {/* 4 Botões Compactos: -5, -1, +1, +5 */}
+            <div className="grid grid-cols-4 gap-1">
+              {(
+                [
+                  { delta: -5, label: "-5", tone: "minus" },
+                  { delta: -1, label: "-1", tone: "minus" },
+                  { delta: 1, label: "+1", tone: "plus" },
+                  { delta: 5, label: "+5", tone: "plus" },
+                ] as const
+              ).map((btn) => (
+                <button
+                  key={btn.label}
+                  type="button"
+                  disabled={btn.delta < 0 && character.pvCurrent <= 0}
+                  onClick={() => adjustPv(btn.delta)}
+                  aria-label={`${btn.delta > 0 ? "Aumentar" : "Diminuir"} PV em ${Math.abs(btn.delta)}`}
+                  className={`border-2 border-comic-ink py-0.5 font-display text-xs font-bold tabular-nums transition-all active:translate-y-[1px] disabled:cursor-not-allowed disabled:opacity-40 ${
+                    btn.tone === "minus"
+                      ? "bg-comic-paper-bright text-comic-red-dark hover:bg-comic-red hover:text-white"
+                      : "bg-comic-green text-white hover:bg-[#1E873C]"
+                  }`}
+                >
+                  {btn.label}
+                </button>
+              ))}
             </div>
           </div>
         </div>
       </div>
 
-      {/* 4. PONTOS DE PODER (PP) */}
+      {/* 4. PONTOS DE PODER (PP) — Com controles -5, -1, +1, +5 e suporte a PP temporário */}
       <div className="comic-panel flex overflow-hidden">
-        {/* Ícone Raio Amarelo em Quadro Azul Bordado */}
         <div className="flex w-12 shrink-0 items-center justify-center border-r-[2.5px] border-comic-ink bg-comic-blue comic-halftone-blue sm:w-14">
           <Zap className="h-7 w-7 fill-comic-yellow stroke-comic-ink stroke-[2]" />
         </div>
@@ -402,58 +498,98 @@ export function GeneralColumn({
             <span className="comic-banner-title text-xs sm:text-[13px]">
               PONTOS DE PODER (PP)
             </span>
+            {ppTemp > 0 && (
+              <span className="border border-comic-ink bg-comic-yellow px-1.5 py-0.5 font-display text-[10px] font-bold uppercase leading-none text-comic-ink">
+                +{ppTemp} TEMP
+              </span>
+            )}
           </div>
 
-          <div className="flex items-center gap-2.5 bg-comic-paper px-2.5 py-2">
-            {/* Barra Azul Tradicional de Quadrinhos (#315C85) */}
-            <div className="relative h-4 flex-1 overflow-hidden border-2 border-comic-ink bg-comic-charcoal">
-              <motion.div
-                initial={false}
-                animate={{ width: `${ppPct}%` }}
-                transition={{ type: "spring", stiffness: 220, damping: 26 }}
-                className="relative h-full bg-comic-blue"
-              >
-                <div
-                  aria-hidden="true"
-                  className="absolute inset-x-0 top-0 h-[3px] bg-[#5E93C2]"
+          <div className="flex flex-col gap-1.5 bg-comic-paper px-2.5 py-2">
+            <div className="flex items-center gap-2.5">
+              {/* Barra Azul travada em 100% quando excede máximo */}
+              <div className="relative h-4 flex-1 overflow-hidden border-2 border-comic-ink bg-comic-charcoal">
+                <motion.div
+                  initial={false}
+                  animate={{ width: `${ppPct}%` }}
+                  transition={{ type: "spring", stiffness: 220, damping: 26 }}
+                  className="relative h-full bg-comic-blue"
+                >
+                  <div
+                    aria-hidden="true"
+                    className="absolute inset-x-0 top-0 h-[3px] bg-[#5E93C2]"
+                  />
+                </motion.div>
+              </div>
+
+              {/* Leitura Editável Atual / Máximo */}
+              <div className="flex shrink-0 items-center gap-0.5 font-display text-sm font-bold tabular-nums text-comic-ink">
+                <input
+                  type="number"
+                  data-sync-field="ppCurrent"
+                  min={0}
+                  max={99999}
+                  aria-label="PP Atual"
+                  value={character.ppCurrent}
+                  onChange={(e) => {
+                    const n = parseInt(e.target.value, 10);
+                    if (!Number.isNaN(n)) {
+                      onFieldChange(
+                        "ppCurrent",
+                        Math.max(0, Math.min(99999, n))
+                      );
+                    }
+                  }}
+                  className={`w-12 border bg-comic-paper-bright px-1 py-0.5 text-center font-display text-sm font-bold focus:border-comic-blue focus:bg-white focus:outline-none ${
+                    ppTemp > 0
+                      ? "border-comic-blue text-comic-blue-dark"
+                      : "border-comic-ink/40 text-comic-ink"
+                  }`}
                 />
-              </motion.div>
+                <span className="px-0.5 text-comic-muted">/</span>
+                <input
+                  type="number"
+                  data-sync-field="ppMax"
+                  min={0}
+                  max={99999}
+                  aria-label="PP Máximo"
+                  value={character.ppMax}
+                  onChange={(e) => {
+                    const n = parseInt(e.target.value, 10);
+                    if (!Number.isNaN(n)) {
+                      onFieldChange("ppMax", Math.max(0, Math.min(99999, n)));
+                    }
+                  }}
+                  className="w-12 border border-comic-ink/40 bg-comic-paper-bright px-1 py-0.5 text-center font-display text-sm font-bold text-comic-muted focus:border-comic-blue focus:bg-white focus:text-comic-ink focus:outline-none"
+                />
+              </div>
             </div>
 
-            {/* Leitura Editável Atual / Máximo */}
-            <div className="flex shrink-0 items-center gap-0.5 font-display text-sm font-bold tabular-nums text-comic-ink">
-              <input
-                type="number"
-                min={0}
-                max={99999}
-                aria-label="PP Atual"
-                value={character.ppCurrent}
-                onChange={(e) => {
-                  const n = parseInt(e.target.value, 10);
-                  if (!Number.isNaN(n)) {
-                    onFieldChange(
-                      "ppCurrent",
-                      Math.max(0, Math.min(99999, n))
-                    );
-                  }
-                }}
-                className="w-11 border border-comic-ink/40 bg-comic-paper-bright px-1 py-0.5 text-center font-display text-sm font-bold text-comic-ink focus:border-comic-blue focus:bg-white focus:outline-none"
-              />
-              <span className="px-0.5 text-comic-muted">/</span>
-              <input
-                type="number"
-                min={0}
-                max={99999}
-                aria-label="PP Máximo"
-                value={character.ppMax}
-                onChange={(e) => {
-                  const n = parseInt(e.target.value, 10);
-                  if (!Number.isNaN(n)) {
-                    onFieldChange("ppMax", Math.max(0, Math.min(99999, n)));
-                  }
-                }}
-                className="w-11 border border-comic-ink/40 bg-comic-paper-bright px-1 py-0.5 text-center font-display text-sm font-bold text-comic-muted focus:border-comic-blue focus:bg-white focus:text-comic-ink focus:outline-none"
-              />
+            {/* 4 Botões Compactos: -5, -1, +1, +5 */}
+            <div className="grid grid-cols-4 gap-1">
+              {(
+                [
+                  { delta: -5, label: "-5", tone: "minus" },
+                  { delta: -1, label: "-1", tone: "minus" },
+                  { delta: 1, label: "+1", tone: "plus" },
+                  { delta: 5, label: "+5", tone: "plus" },
+                ] as const
+              ).map((btn) => (
+                <button
+                  key={btn.label}
+                  type="button"
+                  disabled={btn.delta < 0 && character.ppCurrent <= 0}
+                  onClick={() => adjustPp(btn.delta)}
+                  aria-label={`${btn.delta > 0 ? "Aumentar" : "Diminuir"} PP em ${Math.abs(btn.delta)}`}
+                  className={`border-2 border-comic-ink py-0.5 font-display text-xs font-bold tabular-nums transition-all active:translate-y-[1px] disabled:cursor-not-allowed disabled:opacity-40 ${
+                    btn.tone === "minus"
+                      ? "bg-comic-paper-bright text-comic-red-dark hover:bg-comic-red hover:text-white"
+                      : "bg-comic-blue text-white hover:bg-comic-blue-dark"
+                  }`}
+                >
+                  {btn.label}
+                </button>
+              ))}
             </div>
           </div>
         </div>
@@ -480,6 +616,7 @@ export function GeneralColumn({
             </span>
             <input
               type="number"
+              data-sync-field="defenseBonus"
               aria-label="Bônus de Defesa"
               value={character.defenseBonus}
               onChange={(e) => {
@@ -524,6 +661,7 @@ export function GeneralColumn({
             <Footprints className="h-5 w-5 shrink-0 stroke-comic-ink stroke-[2]" />
             <input
               type="number"
+              data-sync-field="movement"
               min={0}
               max={9999}
               aria-label="Deslocamento"
@@ -545,6 +683,7 @@ export function GeneralColumn({
             <Wind className="h-3 w-3 shrink-0 text-comic-blue" />
             <input
               type="text"
+              data-sync-field="flightMovement"
               aria-label="Voo"
               value={character.flightMovement}
               onChange={(e) => onFieldChange("flightMovement", e.target.value)}
@@ -555,154 +694,380 @@ export function GeneralColumn({
         </div>
       </div>
 
-      {/* 6. RESISTÊNCIA & PONTOS DE HEROÍSMO */}
-      <div className="grid grid-cols-12 gap-2">
-        {/* Barra de Resistência — SEM nenhum valor numérico! */}
-        <div className="comic-panel col-span-5 flex flex-col justify-between p-2.5">
-          <div className="flex items-center justify-between gap-1">
-            <span className="font-display text-[11px] font-bold uppercase tracking-wider text-comic-ink">
-              RESISTÊNCIA
-            </span>
-            <span className="text-[9px] font-semibold uppercase text-comic-muted">
-              Arraste
-            </span>
-          </div>
-
-          <div
-            ref={resistanceBarRef}
-            role="slider"
-            tabIndex={0}
-            aria-label="Barra de Resistência"
-            aria-valuemin={0}
-            aria-valuemax={100}
-            aria-valuenow={character.resistance}
-            onPointerDown={handleResistancePointerDown}
-            onPointerMove={handleResistancePointerMove}
-            onPointerUp={handleResistancePointerUp}
-            onKeyDown={(e) => {
-              if (e.key === "ArrowLeft" || e.key === "ArrowDown") {
-                e.preventDefault();
-                onFieldChange(
-                  "resistance",
-                  Math.max(0, character.resistance - 10)
-                );
-              } else if (e.key === "ArrowRight" || e.key === "ArrowUp") {
-                e.preventDefault();
-                onFieldChange(
-                  "resistance",
-                  Math.min(100, character.resistance + 10)
-                );
-              }
-            }}
-            className="relative mt-2 h-5 w-full cursor-pointer select-none overflow-hidden border-2 border-comic-ink bg-comic-paper-alt touch-none"
-          >
-            <div
-              style={{ width: `${character.resistance}%` }}
-              className="h-full bg-comic-red transition-[width] duration-75"
-            />
-            <div
-              aria-hidden="true"
-              className="pointer-events-none absolute inset-0 grid grid-cols-10"
-            >
-              {Array.from({ length: 10 }).map((_, idx) => (
-                <div
-                  key={idx}
-                  className={idx < 9 ? "border-r border-comic-ink/55" : ""}
-                />
-              ))}
-            </div>
-          </div>
-        </div>
-
-        {/* Pontos de Heroísmo (5 fichas circulares clicáveis + modal tutorial exato) */}
-        <div className="comic-panel col-span-7 flex flex-col justify-between p-2.5">
-          <div className="flex items-center justify-between gap-1">
+      {/* 6. PONTOS DE HEROÍSMO */}
+      <div className="comic-panel flex items-center justify-between gap-2 px-3 py-2">
+        <div className="flex items-center gap-2">
+          <Star className="h-5 w-5 shrink-0 fill-comic-yellow stroke-comic-ink stroke-[2]" />
+          <div>
             <button
               type="button"
               onClick={() => setHeroismModalOpen(true)}
-              className="inline-flex items-center gap-1 font-display text-[11px] font-bold uppercase tracking-wider text-comic-ink transition-colors hover:text-comic-red"
+              className="inline-flex items-center gap-1 font-display text-xs font-bold uppercase tracking-wider text-comic-ink transition-colors hover:text-comic-red"
             >
-              <span>HEROÍSMO</span>
+              <span>PONTOS DE HEROÍSMO</span>
               <HelpCircle className="h-3.5 w-3.5 text-comic-red" />
             </button>
-            <span className="text-[9px] font-semibold uppercase text-comic-muted">
-              +1d10 / ponto
-            </span>
+            <p className="text-[10px] font-semibold text-comic-muted">
+              +1d10 por ponto gasto
+            </p>
           </div>
+        </div>
 
-          <div className="mt-2 flex items-center justify-between gap-1.5">
-            <Star className="h-6 w-6 shrink-0 fill-comic-yellow stroke-comic-ink stroke-[2]" />
+        <div
+          className="flex items-center gap-1.5"
+          role="group"
+          aria-label="Pontos de Heroísmo"
+        >
+          {[0, 1, 2, 3, 4].map((dotIndex) => {
+            const available = Boolean(
+              character.heroismMask & (1 << dotIndex)
+            );
+            return (
+              <button
+                key={dotIndex}
+                type="button"
+                aria-pressed={available}
+                aria-label={
+                  available
+                    ? `Ponto de Heroísmo ${dotIndex + 1} disponível — clique para gastar`
+                    : `Ponto de Heroísmo ${dotIndex + 1} gasto — clique para recuperar`
+                }
+                onClick={() => toggleHeroismDot(dotIndex)}
+                className={`h-6 w-6 rounded-full border-2 border-comic-ink transition-transform active:scale-90 ${
+                  available
+                    ? "bg-comic-yellow shadow-[1.5px_1.5px_0_#080808]"
+                    : "bg-comic-paper-bright hover:bg-comic-yellow/40"
+                }`}
+              />
+            );
+          })}
+        </div>
+      </div>
 
-            <div
-              className="flex items-center gap-1.5"
-              role="group"
-              aria-label="Pontos de Heroísmo"
+      {/* 7. RESISTÊNCIAS INDIVIDUAIS — Quadrados Compactos Lado a Lado (Estilo HQ) */}
+      <div className="comic-panel overflow-hidden">
+        <div className="comic-banner-red py-1">
+          <span className="comic-banner-title text-xs sm:text-[13px]">
+            RESISTÊNCIAS
+          </span>
+          <button
+            type="button"
+            onClick={openNewResistanceModal}
+            className="comic-btn-yellow px-2 py-0.5 text-[10px]"
+          >
+            <Plus className="h-3 w-3 stroke-[2.8]" />
+            Adicionar
+          </button>
+        </div>
+
+        <div className="p-2">
+          {character.resistances.length === 0 ? (
+            <button
+              type="button"
+              onClick={openNewResistanceModal}
+              className="flex w-full items-center justify-center gap-1.5 border-2 border-dashed border-comic-ink/35 bg-comic-paper-bright py-2.5 text-xs font-semibold text-comic-muted transition-colors hover:border-comic-ink hover:bg-comic-yellow/25 hover:text-comic-ink"
             >
-              {[0, 1, 2, 3, 4].map((dotIndex) => {
-                const available = Boolean(
-                  character.heroismMask & (1 << dotIndex)
-                );
+              <Plus className="h-3.5 w-3.5 text-comic-red" />
+              Nenhuma resistência registrada — clique para adicionar
+            </button>
+          ) : (
+            <div className="grid grid-cols-4 gap-1.5 sm:grid-cols-5">
+              {character.resistances.map((res) => {
+                const iconEntry = getComicIcon(res.iconKey);
+                const { Icon } = iconEntry;
                 return (
                   <button
-                    key={dotIndex}
+                    key={res.id}
                     type="button"
-                    aria-pressed={available}
-                    aria-label={
-                      available
-                        ? `Ponto de Heroísmo ${dotIndex + 1} disponível — clique para gastar`
-                        : `Ponto de Heroísmo ${dotIndex + 1} gasto — clique para recuperar`
-                    }
-                    onClick={() => toggleHeroismDot(dotIndex)}
-                    className={`h-6 w-6 rounded-full border-2 border-comic-ink transition-transform active:scale-90 ${
-                      available
-                        ? "bg-comic-yellow shadow-[1.5px_1.5px_0_#080808]"
-                        : "bg-comic-paper-bright hover:bg-comic-yellow/40"
-                    }`}
-                  />
+                    onClick={() => openEditResistanceModal(res)}
+                    title={`${res.damageType}: Redução ${res.value} (clique para editar)`}
+                    className="group flex aspect-square flex-col items-center justify-between border-2 border-comic-ink bg-comic-paper-bright p-1 text-center shadow-comic-xs transition-colors hover:bg-comic-yellow/35 focus:outline-none focus-visible:ring-2 focus-visible:ring-comic-red"
+                  >
+                    <div
+                      className={`flex h-6 w-6 items-center justify-center border border-comic-ink ${iconEntry.bgClass}`}
+                    >
+                      <Icon
+                        className={`h-3.5 w-3.5 stroke-[2.3] ${iconEntry.iconClass}`}
+                      />
+                    </div>
+                    <span className="w-full truncate font-sans text-[10px] font-bold leading-tight text-comic-ink">
+                      {res.damageType}
+                    </span>
+                    <span className="w-full border-t border-comic-ink/30 pt-0.5 font-display text-sm font-bold leading-none tabular-nums text-comic-red">
+                      {res.value}
+                    </span>
+                  </button>
                 );
               })}
             </div>
-          </div>
+          )}
         </div>
       </div>
 
-      {/* 7. FAIXA DE FAMA (0 a 10 + Categoria Automática) */}
-      <div className="comic-panel flex items-center justify-between gap-3 px-3 py-2">
-        <div className="flex items-center gap-2">
-          <div className="flex h-7 w-7 items-center justify-center border-2 border-comic-ink bg-comic-yellow text-comic-ink">
-            <Award className="h-4 w-4 stroke-[2.2]" />
+      {/* 8. SISTEMA DE FAMA (-10 a +10 com Categoria & Penalidade Automáticas) */}
+      <div className="comic-panel overflow-hidden">
+        <div className="flex items-center justify-between gap-2 px-3 py-2">
+          <div className="flex items-center gap-2">
+            <div
+              className={`flex h-7 w-7 shrink-0 items-center justify-center border-2 border-comic-ink ${
+                fameCategory.isNegative
+                  ? "bg-comic-red text-white"
+                  : "bg-comic-yellow text-comic-ink"
+              }`}
+            >
+              <Award className="h-4 w-4 stroke-[2.2]" />
+            </div>
+            <div>
+              <label
+                htmlFor="hero-fame-level"
+                className="block font-display text-xs font-bold uppercase leading-tight tracking-wider text-comic-ink"
+              >
+                NÍVEL DE FAMA
+              </label>
+              <span
+                className={`mt-0.5 inline-block border-2 border-comic-ink px-2 py-0.5 font-display text-[10px] font-bold italic uppercase leading-none tracking-wider shadow-[1.5px_1.5px_0_#080808] ${fameCategory.badgeClass}`}
+              >
+                {fameCategory.label}
+              </span>
+            </div>
           </div>
-          <label
-            htmlFor="hero-fame-level"
-            className="font-display text-xs font-bold uppercase tracking-wider text-comic-ink"
-          >
-            NÍVEL DE FAMA
-          </label>
-        </div>
 
-        <div className="flex items-center gap-2">
-          <span
-            className={`border-2 border-comic-ink px-2.5 py-0.5 font-display text-[11px] font-bold italic uppercase tracking-wider shadow-[1.5px_1.5px_0_#080808] ${fameBadgeComicClass}`}
-          >
-            {fameCategory.label}
-          </span>
-
-          <input
-            id="hero-fame-level"
-            type="number"
-            min={0}
-            max={10}
-            value={character.fameLevel}
-            onChange={(e) => {
-              const n = parseInt(e.target.value, 10);
-              if (!Number.isNaN(n)) {
-                onFieldChange("fameLevel", Math.max(0, Math.min(10, n)));
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              disabled={character.fameLevel <= -10}
+              onClick={() => adjustFame(-1)}
+              aria-label="Diminuir Fama em 1"
+              className="h-8 border-2 border-comic-ink bg-comic-paper-bright px-2 font-display text-xs font-bold text-comic-red-dark transition-colors hover:bg-comic-red hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              -1
+            </button>
+            <input
+              id="hero-fame-level"
+              data-sync-field="fameLevel"
+              type="text"
+              inputMode="numeric"
+              value={
+                fameFocused
+                  ? fameDraft
+                  : character.fameLevel > 0
+                    ? `+${character.fameLevel}`
+                    : String(character.fameLevel)
               }
-            }}
-            className="h-8 w-12 border-2 border-comic-ink bg-comic-paper-bright text-center font-display text-base font-bold tabular-nums text-comic-ink focus:border-comic-red focus:bg-white focus:outline-none"
-          />
+              onFocus={(e) => {
+                setFameFocused(true);
+                setFameDraft(String(character.fameLevel));
+                e.currentTarget.select();
+              }}
+              onChange={(e) => {
+                const raw = e.target.value;
+                if (!/^-?\d*$/.test(raw)) return;
+                setFameDraft(raw);
+                if (raw !== "" && raw !== "-") {
+                  const n = parseInt(raw, 10);
+                  if (!Number.isNaN(n)) {
+                    onFieldChange("fameLevel", Math.max(-10, Math.min(10, n)));
+                  }
+                }
+              }}
+              onBlur={() => {
+                setFameFocused(false);
+                const n = parseInt(fameDraft, 10);
+                if (Number.isNaN(n)) {
+                  setFameDraft(String(character.fameLevel));
+                } else {
+                  const clamped = Math.max(-10, Math.min(10, n));
+                  setFameDraft(String(clamped));
+                  onFieldChange("fameLevel", clamped);
+                }
+              }}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") e.currentTarget.blur();
+              }}
+              className="h-8 w-12 border-2 border-comic-ink bg-comic-paper-bright text-center font-display text-base font-bold tabular-nums text-comic-ink focus:border-comic-red focus:bg-white focus:outline-none"
+            />
+            <button
+              type="button"
+              disabled={character.fameLevel >= 10}
+              onClick={() => adjustFame(1)}
+              aria-label="Aumentar Fama em 1"
+              className="h-8 border-2 border-comic-ink bg-comic-yellow px-2 font-display text-xs font-bold text-comic-ink transition-colors hover:bg-[#F0C55A] disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              +1
+            </button>
+          </div>
+        </div>
+
+        {/* Faixa de Penalidade da Fama */}
+        <div
+          className={`border-t-2 border-comic-ink px-3 py-1.5 text-[11px] ${
+            fameCategory.isNegative
+              ? "bg-comic-red/15 text-comic-red-dark"
+              : "bg-comic-paper-alt/60 text-comic-muted"
+          }`}
+        >
+          {fameCategory.isNegative ? (
+            <div className="flex items-start gap-1.5">
+              <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-comic-red" />
+              <p className="leading-snug">
+                <strong className="font-display uppercase tracking-wide text-comic-red">
+                  Penalidade: {fameCategory.penalty}
+                </strong>{" "}
+                — aplicada a testes sociais ligados à reputação pública.
+              </p>
+            </div>
+          ) : (
+            <p className="font-semibold">
+              <span className="font-display uppercase tracking-wide text-comic-ink">
+                Penalidade: Nenhuma
+              </span>{" "}
+              (escala -10 a +10)
+            </p>
+          )}
         </div>
       </div>
+
+      {/* Modal: Criar / Editar Resistência Individual */}
+      <AnimatePresence>
+        {resModalOpen && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            onClick={() => setResModalOpen(false)}
+            role="dialog"
+            aria-modal="true"
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4"
+          >
+            <motion.div
+              initial={{ opacity: 0, scale: 0.94, y: 10 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.94, y: 10 }}
+              transition={{ duration: 0.15 }}
+              onClick={(e) => e.stopPropagation()}
+              className="comic-panel relative max-h-[90vh] w-full max-w-md overflow-y-auto shadow-comic-lg"
+            >
+              <div className="comic-banner-red sticky top-0 z-10">
+                <h3 className="comic-banner-title text-base">
+                  {editingResistance
+                    ? "EDITAR RESISTÊNCIA"
+                    : "ADICIONAR RESISTÊNCIA"}
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => setResModalOpen(false)}
+                  aria-label="Fechar"
+                  className="border-2 border-comic-ink bg-comic-paper p-0.5 text-comic-ink hover:bg-comic-yellow"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              <form onSubmit={handleResistanceSubmit} className="space-y-3.5 p-4">
+                <div className="grid grid-cols-12 gap-3">
+                  <div className="col-span-8">
+                    <label className="mb-1 block font-display text-xs font-bold uppercase tracking-wider text-comic-ink">
+                      Tipo de Dano *
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      maxLength={50}
+                      value={resDamageType}
+                      onChange={(e) => setResDamageType(e.target.value)}
+                      placeholder="Ex.: Fogo, Eletricidade, Frio..."
+                      className="comic-input text-sm"
+                    />
+                  </div>
+                  <div className="col-span-4">
+                    <label className="mb-1 block font-display text-xs font-bold uppercase tracking-wider text-comic-red">
+                      Redução *
+                    </label>
+                    <input
+                      type="number"
+                      required
+                      min={0}
+                      max={9999}
+                      value={resValue}
+                      onChange={(e) => setResValue(e.target.value)}
+                      className="comic-input text-center font-display text-sm font-bold tabular-nums"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="mb-1.5 block font-display text-xs font-bold uppercase tracking-wider text-comic-ink">
+                    Ícone da Resistência
+                  </label>
+                  <div className="grid grid-cols-5 gap-1.5">
+                    {COMIC_ICON_LIBRARY.map((opt) => {
+                      const { Icon } = opt;
+                      const selected = resIconKey === opt.key;
+                      return (
+                        <button
+                          key={opt.key}
+                          type="button"
+                          onClick={() => setResIconKey(opt.key)}
+                          title={opt.label}
+                          className={`flex flex-col items-center gap-0.5 border-2 p-1.5 transition-all ${
+                            selected
+                              ? "border-comic-red bg-comic-yellow shadow-comic-xs"
+                              : "border-comic-ink/40 bg-comic-paper-bright hover:border-comic-ink hover:bg-comic-yellow/25"
+                          }`}
+                        >
+                          <div
+                            className={`flex h-6 w-6 items-center justify-center border border-comic-ink ${opt.bgClass}`}
+                          >
+                            <Icon
+                              className={`h-3.5 w-3.5 stroke-[2.2] ${opt.iconClass}`}
+                            />
+                          </div>
+                          <span className="w-full truncate text-center text-[9px] font-bold text-comic-ink">
+                            {opt.label.split(" ")[0]}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-between gap-2 border-t-2 border-comic-ink/20 pt-3">
+                  {editingResistance ? (
+                    <button
+                      type="button"
+                      disabled={deletingRes || savingRes}
+                      onClick={() => void handleDeleteEditingResistance()}
+                      className="comic-btn-danger px-2.5 py-1.5 text-[11px]"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      {deletingRes ? "Excluindo..." : "Excluir"}
+                    </button>
+                  ) : (
+                    <span />
+                  )}
+
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setResModalOpen(false)}
+                      className="comic-btn-paper"
+                    >
+                      Cancelar
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={savingRes || deletingRes}
+                      className="comic-btn-red"
+                    >
+                      {savingRes ? "Salvando..." : "Salvar"}
+                    </button>
+                  </div>
+                </div>
+              </form>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {/* Modal: Descrição do Atributo */}
       <AnimatePresence>

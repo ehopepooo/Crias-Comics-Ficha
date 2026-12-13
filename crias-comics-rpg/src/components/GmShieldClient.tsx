@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import useSWR from "swr";
 import { AnimatePresence, motion } from "framer-motion";
 import {
+  AlertTriangle,
   ChevronRight,
   Crown,
   Footprints,
@@ -13,7 +14,11 @@ import {
   Search,
   Shield,
   Swords,
+  Trash2,
+  UserMinus,
+  UserPlus,
   Users,
+  Wind,
   Zap,
 } from "lucide-react";
 import type {
@@ -23,6 +28,8 @@ import type {
 } from "@/types/rpg";
 import {
   calculateFinalDefense,
+  HERO_ATTRIBUTE_META,
+  HERO_ATTRIBUTES_ORDER,
   HERO_CLASS_LABELS,
 } from "@/lib/rpg-rules";
 import { sortCombatParticipants } from "@/lib/combat-utils";
@@ -69,7 +76,9 @@ export function GmShieldClient({
 }: GmShieldClientProps) {
   const router = useRouter();
   const [query, setQuery] = useState("");
+  const [showRemoved, setShowRemoved] = useState(false);
   const [realtimeLive, setRealtimeLive] = useState(false);
+  const [realtimeAttempt, setRealtimeAttempt] = useState(0);
   const [combatOpen, setCombatOpen] = useState<boolean>(
     Boolean(initialCombat?.isActive)
   );
@@ -78,6 +87,13 @@ export function GmShieldClient({
   );
   const [combatBusy, setCombatBusy] = useState(false);
   const [combatError, setCombatError] = useState<string | null>(null);
+  const [heroActionError, setHeroActionError] = useState<string | null>(null);
+  const [busyHeroId, setBusyHeroId] = useState<string | null>(null);
+
+  // Modal explícito de confirmação para exclusão permanente de personagem
+  const [deleteHeroTarget, setDeleteHeroTarget] =
+    useState<GmCharacterCardDTO | null>(null);
+  const [deletingHero, setDeletingHero] = useState(false);
 
   const participantTimersRef = useRef<
     Map<string, ReturnType<typeof setTimeout>>
@@ -86,6 +102,7 @@ export function GmShieldClient({
     Map<string, Record<string, unknown>>
   >(new Map());
   const inFlightCombatRef = useRef(0);
+  const reconnectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const { data: characters = initialCharacters, mutate: mutateCharacters } =
     useSWR<GmCharacterCardDTO[]>("/api/gm/characters", gmFetcher, {
@@ -125,67 +142,133 @@ export function GmShieldClient({
     return () => {
       timers.forEach((t) => clearTimeout(t));
       timers.clear();
+      if (reconnectTimerRef.current) clearTimeout(reconnectTimerRef.current);
     };
   }, []);
 
-  // Supabase Realtime: atualiza fichas dos jogadores e estado do combate instantaneamente
+  // Reconexão imediata quando a rede volta
+  useEffect(() => {
+    function handleOnline() {
+      void mutateCharacters();
+      void mutateCombat();
+      setRealtimeAttempt((n) => n + 1);
+    }
+    window.addEventListener("online", handleOnline);
+    return () => window.removeEventListener("online", handleOnline);
+  }, [mutateCharacters, mutateCombat]);
+
+  // Supabase Realtime: atualiza fichas e combate instantaneamente com reconexão automática
   useEffect(() => {
     const supabase = getSupabaseBrowserClient();
     if (!supabase) return;
 
+    let active = true;
+    const syncAll = () => {
+      if (!active) return;
+      void mutateCharacters();
+      void mutateCombat();
+    };
+    const syncCombatOnly = () => {
+      if (!active) return;
+      void mutateCombat();
+    };
+
     const channel = supabase
-      .channel("crias-gm-shield")
+      .channel(`crias-gm-shield-${realtimeAttempt}`)
       .on(
         "postgres_changes",
-        {
-          event: "*",
-          schema: "public",
-          table: "Character",
-        },
-        () => {
-          void mutateCharacters();
-          void mutateCombat();
-        }
+        { event: "*", schema: "public", table: "Character" },
+        syncAll
       )
       .on(
         "postgres_changes",
-        {
-          event: "*",
-          schema: "public",
-          table: "CombatEncounter",
-        },
-        () => {
-          void mutateCombat();
-        }
+        { event: "*", schema: "public", table: "Skill" },
+        syncAll
       )
       .on(
         "postgres_changes",
-        {
-          event: "*",
-          schema: "public",
-          table: "CombatParticipant",
-        },
-        () => {
-          void mutateCombat();
-        }
+        { event: "*", schema: "public", table: "Attack" },
+        syncAll
+      )
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "Ability" },
+        syncAll
+      )
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "Resistance" },
+        syncAll
+      )
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "CombatEncounter" },
+        syncCombatOnly
+      )
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "CombatParticipant" },
+        syncCombatOnly
       )
       .subscribe((status) => {
-        setRealtimeLive(status === "SUBSCRIBED");
+        if (!active) return;
+        if (status === "SUBSCRIBED") {
+          setRealtimeLive(true);
+          if (reconnectTimerRef.current) {
+            clearTimeout(reconnectTimerRef.current);
+            reconnectTimerRef.current = null;
+          }
+          void mutateCharacters();
+          void mutateCombat();
+        } else if (
+          status === "CHANNEL_ERROR" ||
+          status === "TIMED_OUT" ||
+          status === "CLOSED"
+        ) {
+          setRealtimeLive(false);
+          if (!reconnectTimerRef.current) {
+            reconnectTimerRef.current = setTimeout(() => {
+              reconnectTimerRef.current = null;
+              if (active) setRealtimeAttempt((n) => n + 1);
+            }, 3500);
+          }
+        }
       });
 
     return () => {
+      active = false;
       setRealtimeLive(false);
+      if (reconnectTimerRef.current) {
+        clearTimeout(reconnectTimerRef.current);
+        reconnectTimerRef.current = null;
+      }
       void supabase.removeChannel(channel);
     };
-  }, [mutateCharacters, mutateCombat]);
+  }, [realtimeAttempt, mutateCharacters, mutateCombat]);
+
+  // Separa heróis na campanha ativa dos removidos da campanha
+  const inCampaignCount = useMemo(
+    () => characters.filter((c) => c.inCampaign !== false).length,
+    [characters]
+  );
+  const removedCount = useMemo(
+    () => characters.filter((c) => c.inCampaign === false).length,
+    [characters]
+  );
 
   // Mescla em tempo real os dados mais recentes das fichas (PV, VEL, Deslocamento) na tabela de combate
   const liveCombat = useMemo<CombatEncounterDTO>(() => {
     const base = combatState ?? EMPTY_COMBAT;
     const charById = new Map(characters.map((c) => [c.id, c]));
 
-    const syncedParticipants: CombatParticipantDTO[] = base.participants.map(
-      (p) => {
+    const syncedParticipants: CombatParticipantDTO[] = base.participants
+      .filter((p) => {
+        if (p.type === "ENEMY") return true;
+        if (!p.characterId) return false;
+        const c = charById.get(p.characterId);
+        return c ? c.inCampaign !== false : false;
+      })
+      .map((p) => {
         if (p.type === "PLAYER" && p.characterId) {
           const liveChar = charById.get(p.characterId);
           if (liveChar) {
@@ -208,8 +291,7 @@ export function GmShieldClient({
           ...p,
           totalInitiative: p.fixedInitiative + p.initiativeRoll,
         };
-      }
-    );
+      });
 
     const sorted = sortCombatParticipants(syncedParticipants);
     const validCurrentId =
@@ -399,7 +481,6 @@ export function GmShieldClient({
         movement: number;
       }>
     ) => {
-      // Optimistic UI imediato com reordenação automática
       setCombatState((prev) => {
         if (!prev) return prev;
         const updatedList = prev.participants.map((p) => {
@@ -552,7 +633,69 @@ export function GmShieldClient({
     });
   }, [runCombatRequest]);
 
+  // 3.1: Remover da campanha (preserva ficha) ou Readicionar à campanha
+  const handleToggleCampaignMembership = useCallback(
+    async (hero: GmCharacterCardDTO, nextInCampaign: boolean) => {
+      setBusyHeroId(hero.id);
+      setHeroActionError(null);
+      try {
+        const res = await fetch(`/api/gm/characters/${hero.id}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            action: nextInCampaign ? "add_to_campaign" : "remove_from_campaign",
+          }),
+        });
+        const json = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          throw new Error(json.error ?? "Erro ao atualizar campanha.");
+        }
+        await Promise.all([mutateCharacters(), mutateCombat()]);
+      } catch (err) {
+        setHeroActionError(
+          err instanceof Error
+            ? err.message
+            : "Erro ao atualizar vínculo da campanha."
+        );
+      } finally {
+        setBusyHeroId(null);
+      }
+    },
+    [mutateCharacters, mutateCombat]
+  );
+
+  // 3.1: Exclusão permanente (somente após confirmação no modal)
+  const handleConfirmPermanentDelete = useCallback(async () => {
+    if (!deleteHeroTarget) return;
+    setDeletingHero(true);
+    setHeroActionError(null);
+    try {
+      const res = await fetch(`/api/gm/characters/${deleteHeroTarget.id}`, {
+        method: "DELETE",
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(json.error ?? "Erro ao excluir personagem.");
+      }
+      setDeleteHeroTarget(null);
+      await Promise.all([mutateCharacters(), mutateCombat()]);
+    } catch (err) {
+      setHeroActionError(
+        err instanceof Error
+          ? err.message
+          : "Erro ao excluir personagem permanentemente."
+      );
+    } finally {
+      setDeletingHero(false);
+    }
+  }, [deleteHeroTarget, mutateCharacters, mutateCombat]);
+
   const filtered = characters.filter((c) => {
+    const matchesScope = showRemoved
+      ? c.inCampaign === false
+      : c.inCampaign !== false;
+    if (!matchesScope) return false;
+
     const q = query.trim().toLowerCase();
     if (!q) return true;
     return (
@@ -586,7 +729,7 @@ export function GmShieldClient({
             <div className="flex items-center gap-2">
               <Users className="h-4 w-4 text-comic-yellow" />
               <h1 className="comic-banner-title text-base sm:text-lg">
-                ESCUDO DO MESTRE • HERÓIS EM OPERAÇÃO ({characters.length})
+                ESCUDO DO MESTRE • HERÓIS EM OPERAÇÃO ({inCampaignCount})
               </h1>
             </div>
 
@@ -620,9 +763,26 @@ export function GmShieldClient({
           <div className="flex flex-col items-stretch justify-between gap-2.5 bg-comic-paper p-3 sm:flex-row sm:items-center">
             <div className="flex flex-wrap items-center gap-2 text-xs font-medium text-comic-muted">
               <span>
-                Acompanhe PV, PP, Defesa, Deslocamento e acesse qualquer ficha
-                de herói em tempo real.
+                Acompanhe PV, PP, Atributos, Defesa, Deslocamento e gerencie a
+                campanha em tempo real.
               </span>
+
+              {removedCount > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setShowRemoved((v) => !v)}
+                  className={`border-2 border-comic-ink px-2 py-0.5 font-display text-[11px] font-bold uppercase tracking-wider transition-colors ${
+                    showRemoved
+                      ? "bg-comic-charcoal text-comic-yellow"
+                      : "bg-comic-paper-bright text-comic-ink hover:bg-comic-yellow"
+                  }`}
+                >
+                  {showRemoved
+                    ? `Voltar à Campanha (${inCampaignCount})`
+                    : `Fora da Campanha (${removedCount})`}
+                </button>
+              )}
+
               {activeTurnParticipant && !combatOpen && (
                 <button
                   type="button"
@@ -645,9 +805,22 @@ export function GmShieldClient({
               />
             </div>
           </div>
+
+          {heroActionError && (
+            <div className="flex items-center justify-between border-t-2 border-comic-ink bg-comic-red/15 px-3 py-2 text-xs font-semibold text-comic-red-dark">
+              <span>{heroActionError}</span>
+              <button
+                type="button"
+                onClick={() => setHeroActionError(null)}
+                className="underline hover:text-comic-ink"
+              >
+                Fechar
+              </button>
+            </div>
+          )}
         </div>
 
-        {/* Painel Expansível do Modo de Combate (ocultar preserva todo o estado salvo) */}
+        {/* Painel Expansível do Modo de Combate */}
         <AnimatePresence initial={false}>
           {combatOpen && (
             <motion.div
@@ -682,13 +855,16 @@ export function GmShieldClient({
               <Shield className="h-7 w-7" />
             </div>
             <h2 className="font-display text-lg font-bold italic uppercase tracking-wider text-comic-ink">
-              {characters.length === 0
-                ? "Nenhum herói cadastrado na campanha"
-                : "Nenhum herói corresponde à busca"}
+              {showRemoved
+                ? "Nenhum personagem fora da campanha"
+                : inCampaignCount === 0
+                  ? "Nenhum herói ativo na campanha"
+                  : "Nenhum herói corresponde à busca"}
             </h2>
             <p className="mt-1 text-xs text-comic-muted">
-              Assim que os jogadores criarem suas contas, suas fichas aparecerão
-              aqui automaticamente em tempo real.
+              {showRemoved
+                ? "Personagens removidos da campanha aparecem aqui preservados e podem ser readicionados a qualquer momento."
+                : "Assim que os jogadores criarem suas contas, suas fichas aparecerão aqui automaticamente em tempo real."}
             </p>
           </div>
         ) : (
@@ -705,6 +881,7 @@ export function GmShieldClient({
                   Math.round((hero.pvCurrent / Math.max(1, hero.pvMax)) * 100)
                 )
               );
+              const pvTemp = Math.max(0, hero.pvCurrent - hero.pvMax);
               const ppPct = Math.max(
                 0,
                 Math.min(
@@ -712,163 +889,330 @@ export function GmShieldClient({
                   Math.round((hero.ppCurrent / Math.max(1, hero.ppMax)) * 100)
                 )
               );
+              const ppTemp = Math.max(0, hero.ppCurrent - hero.ppMax);
               const isHeroTurn = Boolean(
-                activeTurnParticipant &&
+                hero.inCampaign !== false &&
+                  activeTurnParticipant &&
                   activeTurnParticipant.type === "PLAYER" &&
                   activeTurnParticipant.characterId === hero.id
               );
+              const isBusy = busyHeroId === hero.id;
 
               return (
-                <Link
+                <motion.article
                   key={hero.id}
-                  href={`/personagem/${hero.id}`}
-                  className="group block focus:outline-none"
+                  whileHover={{ y: -2 }}
+                  transition={{ duration: 0.14 }}
+                  className={`comic-panel group flex h-full flex-col justify-between overflow-hidden transition-all ${
+                    isHeroTurn
+                      ? "comic-turn-gold-card"
+                      : "shadow-comic hover:shadow-comic-yellow"
+                  }`}
                 >
-                  <motion.article
-                    whileHover={{ y: -2 }}
-                    transition={{ duration: 0.14 }}
-                    className={`comic-panel flex h-full flex-col justify-between overflow-hidden transition-all ${
-                      isHeroTurn
-                        ? "comic-turn-gold-card"
-                        : "shadow-comic group-hover:shadow-comic-yellow"
+                  {/* Faixa Superior Vermelha com Nome, Selo NA VEZ e Nível */}
+                  <div className="comic-banner-red gap-2">
+                    <div className="flex min-w-0 items-center gap-2">
+                      <h3 className="comic-banner-title truncate text-base">
+                        {hero.name}
+                      </h3>
+                      {isHeroTurn && (
+                        <span className="inline-flex shrink-0 items-center gap-1 border-2 border-comic-ink bg-comic-yellow px-2 py-0.5 font-display text-[10px] font-bold italic uppercase tracking-wider text-comic-ink shadow-comic-xs">
+                          <Crown className="h-3 w-3 text-comic-red" />
+                          NA VEZ
+                        </span>
+                      )}
+                      {hero.inCampaign === false && (
+                        <span className="shrink-0 border border-comic-ink bg-comic-charcoal px-1.5 py-0.5 font-display text-[9px] font-bold uppercase text-comic-yellow">
+                          FORA
+                        </span>
+                      )}
+                    </div>
+                    <span className="shrink-0 border-2 border-comic-ink bg-comic-yellow px-2 py-0.5 font-display text-[11px] font-bold uppercase text-comic-ink">
+                      NV. {hero.level}
+                    </span>
+                  </div>
+
+                  {/* Corpo do Painel HQ */}
+                  <div className="flex flex-1 flex-col justify-between p-3.5">
+                    <div className="flex items-start justify-between gap-2.5">
+                      <div className="flex min-w-0 items-center gap-3">
+                        <HeroAvatar
+                          photoUrl={hero.photoUrl}
+                          name={hero.name}
+                          size="md"
+                        />
+                        <div className="min-w-0">
+                          <span className="inline-block border-2 border-comic-ink bg-comic-blue px-2 py-0.5 font-display text-[10px] font-bold uppercase tracking-wider text-white">
+                            {HERO_CLASS_LABELS[hero.heroClass]}
+                          </span>
+                          {hero.secretIdentity && (
+                            <p className="mt-1 truncate text-xs font-bold text-comic-ink">
+                              {hero.secretIdentity}
+                            </p>
+                          )}
+                          <p className="mt-0.5 font-sans text-[11px] font-semibold text-comic-muted">
+                            @{hero.ownerUsername}
+                          </p>
+                        </div>
+                      </div>
+
+                      {/* Quadros Defesa & Deslocamento (com Voo quando aplicável) */}
+                      <div className="flex shrink-0 gap-1.5">
+                        <div className="flex flex-col items-center justify-center border-2 border-comic-ink bg-comic-paper-bright px-2.5 py-1 text-center shadow-comic-xs">
+                          <span className="font-display text-[9px] font-bold uppercase tracking-wider text-comic-red">
+                            DEFESA
+                          </span>
+                          <span className="font-display text-2xl font-bold leading-tight tabular-nums text-comic-ink">
+                            {totalDefense}
+                          </span>
+                        </div>
+                        <div className="flex min-w-[66px] flex-col items-center justify-center border-2 border-comic-ink bg-comic-paper-bright px-2 py-1 text-center shadow-comic-xs">
+                          <span className="font-display text-[9px] font-bold uppercase tracking-wider text-comic-blue">
+                            DESLOC.
+                          </span>
+                          <span className="inline-flex items-center gap-0.5 font-display text-base font-bold leading-tight tabular-nums text-comic-ink">
+                            <Footprints className="h-3.5 w-3.5 stroke-comic-ink stroke-[2]" />
+                            {hero.movement}m
+                          </span>
+                          {hero.flightMovement.trim() !== "" && (
+                            <span
+                              title={`Voo: ${hero.flightMovement}`}
+                              className="mt-0.5 inline-flex max-w-[78px] items-center gap-0.5 truncate border-t border-comic-ink/25 pt-0.5 font-sans text-[10px] font-bold text-comic-blue"
+                            >
+                              <Wind className="h-2.5 w-2.5 shrink-0" />
+                              <span className="truncate">
+                                {hero.flightMovement}
+                              </span>
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* 3.2: Os 6 Atributos Compactos (FOR, VEL, MEN, POD, VIG, CAR) */}
+                    <div className="mt-3 grid grid-cols-6 border-2 border-comic-ink bg-comic-ink gap-[1.5px]">
+                      {HERO_ATTRIBUTES_ORDER.map((code) => {
+                        const meta = HERO_ATTRIBUTE_META[code];
+                        const val = hero[meta.field];
+                        return (
+                          <div
+                            key={code}
+                            title={`${meta.label}: ${val}`}
+                            className="flex flex-col items-center bg-comic-paper-bright py-1 text-center"
+                          >
+                            <span className="font-display text-[9px] font-bold uppercase tracking-wider text-comic-red">
+                              {code}
+                            </span>
+                            <span className="font-display text-sm font-bold leading-tight tabular-nums text-comic-ink">
+                              {val >= 0 ? `+${val}` : val}
+                            </span>
+                          </div>
+                        );
+                      })}
+                    </div>
+
+                    {/* Barras de PV (Verde) e PP (Azul) */}
+                    <div className="mt-3 space-y-2">
+                      <div>
+                        <div className="mb-1 flex items-center justify-between text-[11px]">
+                          <span className="inline-flex items-center gap-1 font-display font-bold uppercase tracking-wider text-comic-ink">
+                            <Heart className="h-3.5 w-3.5 fill-comic-red stroke-comic-ink stroke-[2]" />
+                            PV
+                            {pvTemp > 0 && (
+                              <span className="border border-comic-ink bg-comic-yellow px-1 py-0 text-[9px] text-comic-ink">
+                                +{pvTemp} TEMP
+                              </span>
+                            )}
+                          </span>
+                          <span className="font-display font-bold tabular-nums text-comic-ink">
+                            {hero.pvCurrent} / {hero.pvMax}
+                          </span>
+                        </div>
+                        <div className="h-3 w-full overflow-hidden border-2 border-comic-ink bg-comic-charcoal">
+                          <div
+                            style={{ width: `${pvPct}%` }}
+                            className="relative h-full bg-comic-green transition-all duration-300"
+                          >
+                            <div
+                              aria-hidden="true"
+                              className="absolute inset-x-0 top-0 h-[2px] bg-[#64DF83]"
+                            />
+                          </div>
+                        </div>
+                      </div>
+
+                      <div>
+                        <div className="mb-1 flex items-center justify-between text-[11px]">
+                          <span className="inline-flex items-center gap-1 font-display font-bold uppercase tracking-wider text-comic-ink">
+                            <Zap className="h-3.5 w-3.5 fill-comic-yellow stroke-comic-ink stroke-[2]" />
+                            PP
+                            {ppTemp > 0 && (
+                              <span className="border border-comic-ink bg-comic-yellow px-1 py-0 text-[9px] text-comic-ink">
+                                +{ppTemp} TEMP
+                              </span>
+                            )}
+                          </span>
+                          <span className="font-display font-bold tabular-nums text-comic-ink">
+                            {hero.ppCurrent} / {hero.ppMax}
+                          </span>
+                        </div>
+                        <div className="h-3 w-full overflow-hidden border-2 border-comic-ink bg-comic-charcoal">
+                          <div
+                            style={{ width: `${ppPct}%` }}
+                            className="relative h-full bg-comic-blue transition-all duration-300"
+                          >
+                            <div
+                              aria-hidden="true"
+                              className="absolute inset-x-0 top-0 h-[2px] bg-[#5E93C2]"
+                            />
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Rodapé de Ações: Abrir Ficha + Remover da Campanha + Excluir Permanentemente */}
+                  <div
+                    className={`flex items-center justify-between gap-2 border-t-[2.5px] border-comic-ink px-3 py-2 comic-halftone-yellow ${
+                      isHeroTurn ? "bg-[#F3C94C]" : "bg-comic-yellow"
                     }`}
                   >
-                    {/* Faixa Superior Vermelha com Nome, Selo NA VEZ (quando no turno) e Nível */}
-                    <div className="comic-banner-red gap-2">
-                      <div className="flex min-w-0 items-center gap-2">
-                        <h3 className="comic-banner-title truncate text-base">
-                          {hero.name}
-                        </h3>
-                        {isHeroTurn && (
-                          <span className="inline-flex shrink-0 items-center gap-1 border-2 border-comic-ink bg-comic-yellow px-2 py-0.5 font-display text-[10px] font-bold italic uppercase tracking-wider text-comic-ink shadow-comic-xs">
-                            <Crown className="h-3 w-3 text-comic-red" />
-                            NA VEZ
-                          </span>
-                        )}
-                      </div>
-                      <span className="shrink-0 border-2 border-comic-ink bg-comic-yellow px-2 py-0.5 font-display text-[11px] font-bold uppercase text-comic-ink">
-                        NV. {hero.level}
-                      </span>
-                    </div>
-
-                    {/* Corpo do Painel HQ */}
-                    <div className="flex flex-1 flex-col justify-between p-3.5">
-                      <div className="flex items-start justify-between gap-3">
-                        <div className="flex min-w-0 items-center gap-3">
-                          <HeroAvatar
-                            photoUrl={hero.photoUrl}
-                            name={hero.name}
-                            size="md"
-                          />
-                          <div className="min-w-0">
-                            <span className="inline-block border-2 border-comic-ink bg-comic-blue px-2 py-0.5 font-display text-[10px] font-bold uppercase tracking-wider text-white">
-                              {HERO_CLASS_LABELS[hero.heroClass]}
-                            </span>
-                            {hero.secretIdentity && (
-                              <p className="mt-1 truncate text-xs font-bold text-comic-ink">
-                                {hero.secretIdentity}
-                              </p>
-                            )}
-                            <p className="mt-0.5 font-sans text-[11px] font-semibold text-comic-muted">
-                              @{hero.ownerUsername}
-                            </p>
-                          </div>
-                        </div>
-
-                        {/* Quadros Defesa & Deslocamento */}
-                        <div className="flex shrink-0 gap-1.5">
-                          <div className="flex flex-col items-center border-2 border-comic-ink bg-comic-paper-bright px-2.5 py-1 text-center shadow-comic-xs">
-                            <span className="font-display text-[9px] font-bold uppercase tracking-wider text-comic-red">
-                              DEFESA
-                            </span>
-                            <span className="font-display text-2xl font-bold leading-tight tabular-nums text-comic-ink">
-                              {totalDefense}
-                            </span>
-                          </div>
-                          <div className="flex flex-col items-center border-2 border-comic-ink bg-comic-paper-bright px-2 py-1 text-center shadow-comic-xs">
-                            <span className="font-display text-[9px] font-bold uppercase tracking-wider text-comic-blue">
-                              DESLOC.
-                            </span>
-                            <span className="mt-0.5 inline-flex items-center gap-0.5 font-display text-lg font-bold leading-tight tabular-nums text-comic-ink">
-                              <Footprints className="h-3.5 w-3.5 stroke-comic-ink stroke-[2]" />
-                              {hero.movement}m
-                            </span>
-                          </div>
-                        </div>
-                      </div>
-
-                      {/* Barras de PV (Verde) e PP (Azul) */}
-                      <div className="mt-3.5 space-y-2">
-                        <div>
-                          <div className="mb-1 flex items-center justify-between text-[11px]">
-                            <span className="inline-flex items-center gap-1 font-display font-bold uppercase tracking-wider text-comic-ink">
-                              <Heart className="h-3.5 w-3.5 fill-comic-red stroke-comic-ink stroke-[2]" />
-                              PV
-                            </span>
-                            <span className="font-display font-bold tabular-nums text-comic-ink">
-                              {hero.pvCurrent} / {hero.pvMax}
-                            </span>
-                          </div>
-                          <div className="h-3 w-full overflow-hidden border-2 border-comic-ink bg-comic-charcoal">
-                            <div
-                              style={{ width: `${pvPct}%` }}
-                              className="relative h-full bg-comic-green transition-all duration-300"
-                            >
-                              <div
-                                aria-hidden="true"
-                                className="absolute inset-x-0 top-0 h-[2px] bg-[#64DF83]"
-                              />
-                            </div>
-                          </div>
-                        </div>
-
-                        <div>
-                          <div className="mb-1 flex items-center justify-between text-[11px]">
-                            <span className="inline-flex items-center gap-1 font-display font-bold uppercase tracking-wider text-comic-ink">
-                              <Zap className="h-3.5 w-3.5 fill-comic-yellow stroke-comic-ink stroke-[2]" />
-                              PP
-                            </span>
-                            <span className="font-display font-bold tabular-nums text-comic-ink">
-                              {hero.ppCurrent} / {hero.ppMax}
-                            </span>
-                          </div>
-                          <div className="h-3 w-full overflow-hidden border-2 border-comic-ink bg-comic-charcoal">
-                            <div
-                              style={{ width: `${ppPct}%` }}
-                              className="relative h-full bg-comic-blue transition-all duration-300"
-                            >
-                              <div
-                                aria-hidden="true"
-                                className="absolute inset-x-0 top-0 h-[2px] bg-[#5E93C2]"
-                              />
-                            </div>
-                          </div>
-                        </div>
-                      </div>
-                    </div>
-
-                    {/* Rodapé Amarelo de Acesso Rápido */}
-                    <div
-                      className={`flex items-center justify-between border-t-[2.5px] border-comic-ink px-3.5 py-2 comic-halftone-yellow transition-colors ${
-                        isHeroTurn
-                          ? "bg-[#F3C94C] group-hover:bg-comic-yellow"
-                          : "bg-comic-yellow group-hover:bg-[#F0C55A]"
-                      }`}
+                    <Link
+                      href={`/personagem/${hero.id}`}
+                      className="inline-flex min-w-0 flex-1 items-center gap-1 font-display text-xs font-bold italic uppercase tracking-wider text-comic-ink transition-colors hover:text-comic-red focus:outline-none focus-visible:underline"
                     >
-                      <span className="font-display text-xs font-bold italic uppercase tracking-wider text-comic-ink">
+                      <span className="truncate">
                         {isHeroTurn
-                          ? "★ TURNO ATIVO — ABRIR FICHA"
+                          ? "★ NA VEZ — ABRIR FICHA"
                           : "ABRIR FICHA COMPLETA"}
                       </span>
-                      <ChevronRight className="h-4 w-4 stroke-comic-ink stroke-[2.8] transition-transform group-hover:translate-x-1" />
+                      <ChevronRight className="h-4 w-4 shrink-0 stroke-comic-ink stroke-[2.8]" />
+                    </Link>
+
+                    <div className="flex shrink-0 items-center gap-1">
+                      {hero.inCampaign !== false ? (
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() =>
+                            void handleToggleCampaignMembership(hero, false)
+                          }
+                          title="Remover da campanha (preserva a ficha do jogador)"
+                          aria-label={`Remover ${hero.name} da campanha`}
+                          className="inline-flex items-center gap-1 border-2 border-comic-ink bg-comic-paper-bright px-2 py-1 font-display text-[10px] font-bold uppercase tracking-wider text-comic-ink shadow-comic-xs transition-colors hover:bg-comic-blue hover:text-white disabled:opacity-50"
+                        >
+                          <UserMinus className="h-3.5 w-3.5" />
+                          <span className="hidden sm:inline">Remover</span>
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() =>
+                            void handleToggleCampaignMembership(hero, true)
+                          }
+                          title="Readicionar personagem à campanha"
+                          aria-label={`Readicionar ${hero.name} à campanha`}
+                          className="inline-flex items-center gap-1 border-2 border-comic-ink bg-comic-green px-2 py-1 font-display text-[10px] font-bold uppercase tracking-wider text-white shadow-comic-xs transition-colors hover:bg-[#1E873C] disabled:opacity-50"
+                        >
+                          <UserPlus className="h-3.5 w-3.5" />
+                          <span>Readicionar</span>
+                        </button>
+                      )}
+
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => setDeleteHeroTarget(hero)}
+                        title="Excluir personagem permanentemente"
+                        aria-label={`Excluir ${hero.name} permanentemente`}
+                        className="inline-flex items-center justify-center border-2 border-comic-ink bg-comic-red p-1 text-white shadow-comic-xs transition-colors hover:bg-comic-red-dark disabled:opacity-50"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
                     </div>
-                  </motion.article>
-                </Link>
+                  </div>
+                </motion.article>
               );
             })}
           </div>
         )}
       </main>
+
+      {/* Modal Obrigatório de Confirmação Explícita: Exclusão Permanente de Personagem */}
+      <AnimatePresence>
+        {deleteHeroTarget && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            onClick={() => !deletingHero && setDeleteHeroTarget(null)}
+            role="dialog"
+            aria-modal="true"
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4"
+          >
+            <motion.div
+              initial={{ opacity: 0, scale: 0.94, y: 10 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.94, y: 10 }}
+              transition={{ duration: 0.15 }}
+              onClick={(e) => e.stopPropagation()}
+              className="comic-panel relative w-full max-w-md shadow-comic-lg"
+            >
+              <div className="comic-banner-red">
+                <div className="flex items-center gap-2">
+                  <AlertTriangle className="h-4 w-4 text-comic-yellow" />
+                  <h3 className="comic-banner-title text-base">
+                    EXCLUIR PERSONAGEM PERMANENTEMENTE
+                  </h3>
+                </div>
+              </div>
+
+              <div className="space-y-3 p-5">
+                <p className="text-sm leading-relaxed text-comic-text">
+                  Tem certeza que deseja{" "}
+                  <strong className="text-comic-red">
+                    excluir permanentemente
+                  </strong>{" "}
+                  a ficha de{" "}
+                  <strong className="text-comic-ink">
+                    &ldquo;{deleteHeroTarget.name}&rdquo;
+                  </strong>{" "}
+                  (@{deleteHeroTarget.ownerUsername})?
+                </p>
+                <div className="border-2 border-comic-ink bg-comic-red/10 p-3 text-xs font-semibold leading-relaxed text-comic-red-dark">
+                  Todos os atributos, perícias, ataques, habilidades,
+                  resistências e histórico deste personagem serão apagados de
+                  forma irreversível. Se quiser apenas retirar da mesa atual
+                  preservando a ficha, use o botão{" "}
+                  <strong className="text-comic-ink">Remover</strong>.
+                </div>
+
+                <div className="flex justify-end gap-2.5 border-t-2 border-comic-ink/20 pt-4">
+                  <button
+                    type="button"
+                    disabled={deletingHero}
+                    onClick={() => setDeleteHeroTarget(null)}
+                    className="comic-btn-paper"
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    type="button"
+                    disabled={deletingHero}
+                    onClick={() => void handleConfirmPermanentDelete()}
+                    className="comic-btn-danger"
+                  >
+                    {deletingHero
+                      ? "Excluindo..."
+                      : "Confirmar Exclusão Permanente"}
+                  </button>
+                </div>
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </div>
   );
 }

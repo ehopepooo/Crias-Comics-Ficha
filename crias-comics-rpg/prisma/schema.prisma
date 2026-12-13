@@ -75,6 +75,7 @@ model Character {
   resistance     Int    @default(100)
   heroismMask    Int    @default(31)
   fameLevel      Int    @default(0)
+  inCampaign     Boolean @default(true)
 
   // Blocos Narrativos (Aba Descrição)
   notes       String @default("") @db.Text
@@ -89,6 +90,7 @@ model Character {
   skills             Skill[]
   attacks            Attack[]
   abilities          Ability[]
+  resistances        Resistance[]
   combatParticipant  CombatParticipant?
 }
 
@@ -116,6 +118,8 @@ model Attack {
   range       String    @default("Corpo a corpo")
   skillName   String    @default("Briga")
   description String    @default("") @db.Text
+  iconKey     String?
+  imageUrl    String?   @db.Text
   order       Int       @default(0)
   createdAt   DateTime  @default(now())
 
@@ -129,6 +133,21 @@ model Ability {
   name        String
   ppCost      Int       @default(0)
   description String    @default("") @db.Text
+  iconKey     String?
+  imageUrl    String?   @db.Text
+  order       Int       @default(0)
+  createdAt   DateTime  @default(now())
+
+  @@index([characterId, order])
+}
+
+model Resistance {
+  id          String    @id @default(cuid())
+  characterId String
+  character   Character @relation(fields: [characterId], references: [id], onDelete: Cascade)
+  damageType  String
+  value       Int       @default(0)
+  iconKey     String    @default("shield")
   order       Int       @default(0)
   createdAt   DateTime  @default(now())
 

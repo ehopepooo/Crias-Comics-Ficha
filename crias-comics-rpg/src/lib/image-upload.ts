@@ -51,3 +51,49 @@ export async function compressAvatarToDataUrl(
     reader.readAsDataURL(file);
   });
 }
+
+export async function compressImageToBlob(
+  file: File,
+  targetSize = 320
+): Promise<File> {
+  const dataUrl = await compressAvatarToDataUrl(file, targetSize);
+  const res = await fetch(dataUrl);
+  const blob = await res.blob();
+  const isWebp = blob.type === "image/webp";
+  const ext = isWebp ? "webp" : "jpg";
+  return new File([blob], `media.${ext}`, {
+    type: isWebp ? "image/webp" : "image/jpeg",
+  });
+}
+
+export async function uploadCharacterMedia(
+  characterId: string,
+  file: File,
+  kind: "attack" | "ability" | "photo"
+): Promise<string> {
+  const validationError = validateAvatarFile(file);
+  if (validationError) {
+    throw new Error(validationError);
+  }
+
+  const optimizedFile = await compressImageToBlob(
+    file,
+    kind === "photo" ? 360 : 280
+  );
+
+  const formData = new FormData();
+  formData.append("file", optimizedFile);
+  formData.append("kind", kind);
+
+  const res = await fetch(`/api/characters/${characterId}/media`, {
+    method: "POST",
+    body: formData,
+  });
+
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok || !json.url) {
+    throw new Error(json.error ?? "Falha ao enviar imagem para o servidor.");
+  }
+
+  return String(json.url);
+}

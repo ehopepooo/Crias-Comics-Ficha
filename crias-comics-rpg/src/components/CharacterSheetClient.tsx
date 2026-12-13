@@ -12,7 +12,11 @@ import type {
 import { getSupabaseBrowserClient } from "@/lib/supabase-browser";
 import { GeneralColumn } from "@/components/GeneralColumn";
 import { SkillsColumn } from "@/components/SkillsColumn";
-import { NavigationColumn } from "@/components/NavigationColumn";
+import {
+  NavigationColumn,
+  type AbilityPayload,
+  type AttackPayload,
+} from "@/components/NavigationColumn";
 import { ComicHeader, PhotoUploadModal } from "@/components/HudChrome";
 
 interface CharacterSheetClientProps {
@@ -67,8 +71,10 @@ export function CharacterSheetClient({
   const [saveStatus, setSaveStatus] = useState<SaveStatus>("idle");
   const [photoModalOpen, setPhotoModalOpen] = useState(false);
   const [realtimeLive, setRealtimeLive] = useState(false);
+  const [realtimeAttempt, setRealtimeAttempt] = useState(0);
   const [isInputFocused, setIsInputFocused] = useState(false);
 
+  const focusedFieldRef = useRef<string | null>(null);
   const pendingPatchRef = useRef<Record<string, unknown>>({});
   const patchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const skillTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(
@@ -79,6 +85,7 @@ export function CharacterSheetClient({
   >(new Map());
   const inFlightRef = useRef(0);
   const savedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const reconnectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastKnownUpdatedAtRef = useRef<string>(initialCharacter.updatedAt);
 
   const beginRequest = useCallback(() => {
@@ -108,7 +115,7 @@ export function CharacterSheetClient({
     }
   }, []);
 
-  // Detectar foco em campos editáveis para evitar sobrescrever digitação em andamento
+  // Detecta foco e campo ativo para proteger digitação em andamento contra sobrescrita simultânea
   useEffect(() => {
     function onFocusIn(e: FocusEvent) {
       const el = e.target as HTMLElement | null;
@@ -119,10 +126,12 @@ export function CharacterSheetClient({
           el.tagName === "SELECT")
       ) {
         setIsInputFocused(true);
+        focusedFieldRef.current = el.getAttribute("data-sync-field");
       }
     }
     function onFocusOut() {
       setIsInputFocused(false);
+      focusedFieldRef.current = null;
     }
     window.addEventListener("focusin", onFocusIn);
     window.addEventListener("focusout", onFocusOut);
@@ -132,25 +141,40 @@ export function CharacterSheetClient({
     };
   }, []);
 
-  // SWR + Fallback polling caso Supabase Realtime não esteja configurado no ambiente
+  // SWR + Fallback polling automático quando Realtime não estiver conectado
   const { data: remoteCharacter, mutate } = useSWR<CharacterFullDTO>(
     `/api/characters/${character.id}`,
     sheetFetcher,
     {
-      refreshInterval: realtimeLive ? 0 : isInputFocused ? 0 : 2500,
+      refreshInterval: realtimeLive ? 0 : isInputFocused ? 6000 : 2500,
       revalidateOnFocus: true,
       revalidateOnReconnect: true,
-      dedupingInterval: 500,
+      dedupingInterval: 400,
     }
   );
 
-  // Supabase Realtime: sincronização bidirecional instantânea (Jogador <-> Mestre <-> Escudo)
+  // Recuperação automática quando a conexão de internet volta
+  useEffect(() => {
+    function handleOnline() {
+      void mutate();
+      setRealtimeAttempt((n) => n + 1);
+    }
+    window.addEventListener("online", handleOnline);
+    return () => window.removeEventListener("online", handleOnline);
+  }, [mutate]);
+
+  // Supabase Realtime: sincronização bidirecional instantânea + reconexão automática
   useEffect(() => {
     const supabase = getSupabaseBrowserClient();
     if (!supabase) return;
 
+    let active = true;
+    const triggerSync = () => {
+      if (active) void mutate();
+    };
+
     const channel = supabase
-      .channel(`crias-character-${character.id}`)
+      .channel(`crias-character-${character.id}-${realtimeAttempt}`)
       .on(
         "postgres_changes",
         {
@@ -159,9 +183,7 @@ export function CharacterSheetClient({
           table: "Character",
           filter: `id=eq.${character.id}`,
         },
-        () => {
-          void mutate();
-        }
+        triggerSync
       )
       .on(
         "postgres_changes",
@@ -171,9 +193,7 @@ export function CharacterSheetClient({
           table: "Skill",
           filter: `characterId=eq.${character.id}`,
         },
-        () => {
-          void mutate();
-        }
+        triggerSync
       )
       .on(
         "postgres_changes",
@@ -183,9 +203,7 @@ export function CharacterSheetClient({
           table: "Attack",
           filter: `characterId=eq.${character.id}`,
         },
-        () => {
-          void mutate();
-        }
+        triggerSync
       )
       .on(
         "postgres_changes",
@@ -195,36 +213,90 @@ export function CharacterSheetClient({
           table: "Ability",
           filter: `characterId=eq.${character.id}`,
         },
-        () => {
-          void mutate();
-        }
+        triggerSync
+      )
+      .on(
+        "postgres_changes",
+        {
+          event: "*",
+          schema: "public",
+          table: "Resistance",
+          filter: `characterId=eq.${character.id}`,
+        },
+        triggerSync
       )
       .subscribe((status) => {
-        setRealtimeLive(status === "SUBSCRIBED");
+        if (!active) return;
+        if (status === "SUBSCRIBED") {
+          setRealtimeLive(true);
+          if (reconnectTimerRef.current) {
+            clearTimeout(reconnectTimerRef.current);
+            reconnectTimerRef.current = null;
+          }
+          void mutate();
+        } else if (
+          status === "CHANNEL_ERROR" ||
+          status === "TIMED_OUT" ||
+          status === "CLOSED"
+        ) {
+          setRealtimeLive(false);
+          if (!reconnectTimerRef.current) {
+            reconnectTimerRef.current = setTimeout(() => {
+              reconnectTimerRef.current = null;
+              if (active) setRealtimeAttempt((n) => n + 1);
+            }, 3500);
+          }
+        }
       });
 
     return () => {
+      active = false;
       setRealtimeLive(false);
+      if (reconnectTimerRef.current) {
+        clearTimeout(reconnectTimerRef.current);
+        reconnectTimerRef.current = null;
+      }
       void supabase.removeChannel(channel);
     };
-  }, [character.id, mutate]);
+  }, [character.id, realtimeAttempt, mutate]);
 
-  // Mesclar alterações remotas quando updatedAt for mais recente e não houver gravação local pendente
+  // Mesclagem inteligente de alterações remotas: atualiza tudo sem sobrescrever campo em digitação ou com patch pendente
   useEffect(() => {
     if (!remoteCharacter) return;
-    if (isInputFocused) return;
     if (inFlightRef.current > 0) return;
-    if (Object.keys(pendingPatchRef.current).length > 0) return;
-    if (skillTimersRef.current.size > 0) return;
 
     const remoteTime = new Date(remoteCharacter.updatedAt).getTime();
     const localTime = new Date(lastKnownUpdatedAtRef.current).getTime();
 
-    if (remoteTime > localTime) {
-      lastKnownUpdatedAtRef.current = remoteCharacter.updatedAt;
-      setCharacter(remoteCharacter);
-    }
-  }, [remoteCharacter, isInputFocused]);
+    if (remoteTime <= localTime) return;
+
+    const pendingKeys = new Set(Object.keys(pendingPatchRef.current));
+    const focusedKey = focusedFieldRef.current;
+    const pendingSkillIds = new Set(skillTimersRef.current.keys());
+
+    lastKnownUpdatedAtRef.current = remoteCharacter.updatedAt;
+
+    setCharacter((prev) => {
+      const merged: CharacterFullDTO = { ...remoteCharacter };
+
+      // Preserva qualquer campo escalar com edição local em curso
+      for (const field of EDITABLE_CHAR_FIELDS) {
+        if (pendingKeys.has(field) || focusedKey === field) {
+          (merged as unknown as Record<string, unknown>)[field] = prev[field];
+        }
+      }
+
+      // Preserva perícias com debounce ativo
+      if (pendingSkillIds.size > 0) {
+        const localSkillMap = new Map(prev.skills.map((s) => [s.id, s]));
+        merged.skills = remoteCharacter.skills.map((s) =>
+          pendingSkillIds.has(s.id) ? (localSkillMap.get(s.id) ?? s) : s
+        );
+      }
+
+      return merged;
+    });
+  }, [remoteCharacter]);
 
   const flushCharacterPatch = useCallback(async () => {
     if (patchTimerRef.current) {
@@ -259,6 +331,7 @@ export function CharacterSheetClient({
     return () => {
       if (patchTimerRef.current) clearTimeout(patchTimerRef.current);
       if (savedTimerRef.current) clearTimeout(savedTimerRef.current);
+      if (reconnectTimerRef.current) clearTimeout(reconnectTimerRef.current);
       timersMap.forEach((t) => clearTimeout(t));
     };
   }, []);
@@ -276,7 +349,7 @@ export function CharacterSheetClient({
       }
       patchTimerRef.current = setTimeout(() => {
         void flushCharacterPatch();
-      }, 380);
+      }, 320);
     },
     [flushCharacterPatch]
   );
@@ -328,7 +401,7 @@ export function CharacterSheetClient({
       if (existing) clearTimeout(existing);
 
       const delay =
-        patch.training !== undefined && patch.bonus === undefined ? 60 : 350;
+        patch.training !== undefined && patch.bonus === undefined ? 60 : 320;
 
       const timer = setTimeout(async () => {
         skillTimersRef.current.delete(skillId);
@@ -359,17 +432,96 @@ export function CharacterSheetClient({
     [beginRequest, character.id, endRequest]
   );
 
+  // CRUD Resistências Individuais
+  const handleAddResistance = useCallback(
+    async (data: { damageType: string; value: number; iconKey: string }) => {
+      beginRequest();
+      try {
+        const res = await fetch(`/api/characters/${character.id}/resistances`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(data),
+        });
+        if (!res.ok) throw new Error();
+        const json = await res.json();
+        setCharacter((prev) => ({
+          ...prev,
+          resistances: [...prev.resistances, json.resistance],
+        }));
+        endRequest(true, json.updatedAt);
+      } catch {
+        endRequest(false);
+      }
+    },
+    [beginRequest, character.id, endRequest]
+  );
+
+  const handleUpdateResistance = useCallback(
+    async (
+      resistanceId: string,
+      data: Partial<{ damageType: string; value: number; iconKey: string }>
+    ) => {
+      const previous = character.resistances;
+      setCharacter((prev) => ({
+        ...prev,
+        resistances: prev.resistances.map((r) =>
+          r.id === resistanceId ? { ...r, ...data } : r
+        ),
+      }));
+      beginRequest();
+      try {
+        const res = await fetch(
+          `/api/characters/${character.id}/resistances/${resistanceId}`,
+          {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(data),
+          }
+        );
+        if (!res.ok) throw new Error();
+        const json = await res.json();
+        setCharacter((prev) => ({
+          ...prev,
+          resistances: prev.resistances.map((r) =>
+            r.id === resistanceId ? json.resistance : r
+          ),
+        }));
+        endRequest(true, json.updatedAt);
+      } catch {
+        setCharacter((prev) => ({ ...prev, resistances: previous }));
+        endRequest(false);
+      }
+    },
+    [beginRequest, character.id, character.resistances, endRequest]
+  );
+
+  const handleDeleteResistance = useCallback(
+    async (resistanceId: string) => {
+      const previous = character.resistances;
+      setCharacter((prev) => ({
+        ...prev,
+        resistances: prev.resistances.filter((r) => r.id !== resistanceId),
+      }));
+      beginRequest();
+      try {
+        const res = await fetch(
+          `/api/characters/${character.id}/resistances/${resistanceId}`,
+          { method: "DELETE" }
+        );
+        if (!res.ok) throw new Error();
+        const json = await res.json();
+        endRequest(true, json.updatedAt);
+      } catch {
+        setCharacter((prev) => ({ ...prev, resistances: previous }));
+        endRequest(false);
+      }
+    },
+    [beginRequest, character.id, character.resistances, endRequest]
+  );
+
   // CRUD Ataques
   const handleAddAttack = useCallback(
-    async (data: {
-      name: string;
-      damage: string;
-      critValue: string;
-      damageType: string;
-      range: string;
-      skillName: string;
-      description: string;
-    }) => {
+    async (data: AttackPayload) => {
       beginRequest();
       try {
         const res = await fetch(`/api/characters/${character.id}/attacks`, {
@@ -392,18 +544,7 @@ export function CharacterSheetClient({
   );
 
   const handleUpdateAttack = useCallback(
-    async (
-      attackId: string,
-      data: Partial<{
-        name: string;
-        damage: string;
-        critValue: string;
-        damageType: string;
-        range: string;
-        skillName: string;
-        description: string;
-      }>
-    ) => {
+    async (attackId: string, data: Partial<AttackPayload>) => {
       const previous = character.attacks;
       setCharacter((prev) => ({
         ...prev,
@@ -464,7 +605,7 @@ export function CharacterSheetClient({
 
   // CRUD Habilidades
   const handleAddAbility = useCallback(
-    async (data: { name: string; ppCost: number; description: string }) => {
+    async (data: AbilityPayload) => {
       beginRequest();
       try {
         const res = await fetch(`/api/characters/${character.id}/abilities`, {
@@ -487,10 +628,7 @@ export function CharacterSheetClient({
   );
 
   const handleUpdateAbility = useCallback(
-    async (
-      abilityId: string,
-      data: Partial<{ name: string; ppCost: number; description: string }>
-    ) => {
+    async (abilityId: string, data: Partial<AbilityPayload>) => {
       const previous = character.abilities;
       setCharacter((prev) => ({
         ...prev,
@@ -558,7 +696,7 @@ export function CharacterSheetClient({
 
   return (
     <div className="min-h-screen bg-comic-ink pb-8">
-      {/* Cabeçalho Global HQ: Skyline + Logo + Navegação + Legenda Amarela */}
+      {/* Cabeçalho Global HQ */}
       <ComicHeader
         activeNav="fichas"
         viewerRole={viewerRole}
@@ -574,12 +712,15 @@ export function CharacterSheetClient({
       {/* Página Unificada de Quadrinhos em 3 Colunas com Sarjetas Nanquim (#080808) */}
       <main className="mx-auto max-w-[1640px] px-2.5 pt-2.5 sm:px-3.5 sm:pt-3">
         <div className="grid grid-cols-1 items-start gap-2.5 lg:gap-3 xl:grid-cols-12">
-          {/* COLUNA 1: IDENTIDADE, ATRIBUTOS E VITAIS */}
+          {/* COLUNA 1: IDENTIDADE, ATRIBUTOS, VITAIS, RESISTÊNCIAS E FAMA */}
           <div className="xl:col-span-4">
             <GeneralColumn
               character={character}
               onFieldChange={handleFieldChange}
               onOpenPhotoModal={() => setPhotoModalOpen(true)}
+              onAddResistance={handleAddResistance}
+              onUpdateResistance={handleUpdateResistance}
+              onDeleteResistance={handleDeleteResistance}
             />
           </div>
 
@@ -591,7 +732,7 @@ export function CharacterSheetClient({
             />
           </div>
 
-          {/* COLUNA 3: COMBATE, HABILIDADES E PAINÉIS NARRATIVOS */}
+          {/* COLUNA 3: COMBATE, HABILIDADES, ANOTAÇÕES E HISTÓRIA */}
           <div className="xl:col-span-4">
             <NavigationColumn
               character={character}

@@ -114,56 +114,110 @@ export function calculateInitiative(velocidade: number): number {
 export interface FameCategoryInfo {
   label: string;
   range: string;
+  penalty: string;
+  isNegative: boolean;
   badgeClass: string;
 }
 
 export function getFameCategory(fameLevel: number): FameCategoryInfo {
-  const clamped = Math.max(0, Math.min(10, Math.floor(fameLevel)));
+  const clamped = Math.max(-10, Math.min(10, Math.trunc(fameLevel)));
+
+  if (clamped <= -9) {
+    return {
+      label: "Inimigo Público",
+      range: "-10 a -9",
+      penalty: "-2d8",
+      isNegative: true,
+      badgeClass: "bg-[#111111] text-comic-red border-comic-red",
+    };
+  }
+  if (clamped <= -7) {
+    return {
+      label: "Infame",
+      range: "-8 a -7",
+      penalty: "-2d6",
+      isNegative: true,
+      badgeClass: "bg-[#7F1D1D] text-white",
+    };
+  }
+  if (clamped <= -5) {
+    return {
+      label: "Odiado",
+      range: "-6 a -5",
+      penalty: "-1d8",
+      isNegative: true,
+      badgeClass: "bg-comic-red text-white",
+    };
+  }
+  if (clamped <= -3) {
+    return {
+      label: "Desacreditado",
+      range: "-4 a -3",
+      penalty: "-1d6",
+      isNegative: true,
+      badgeClass: "bg-[#E26D5A] text-comic-ink",
+    };
+  }
+  if (clamped <= -1) {
+    return {
+      label: "Malvisto",
+      range: "-2 a -1",
+      penalty: "-1d4",
+      isNegative: true,
+      badgeClass: "bg-[#F3C6B6] text-comic-ink",
+    };
+  }
   if (clamped <= 1) {
     return {
       label: "Vigilante",
-      range: "0–1",
-      badgeClass:
-        "border-slate-500/60 bg-slate-900/90 text-slate-200",
+      range: "0 a 1",
+      penalty: "Nenhuma",
+      isNegative: false,
+      badgeClass: "bg-comic-paper-alt text-comic-ink",
     };
   }
   if (clamped <= 3) {
     return {
       label: "Promessa",
-      range: "2–3",
-      badgeClass:
-        "border-emerald-400/60 bg-emerald-950/80 text-emerald-200",
+      range: "2 a 3",
+      penalty: "Nenhuma",
+      isNegative: false,
+      badgeClass: "bg-[#D9EDD8] text-[#14532D]",
     };
   }
   if (clamped <= 5) {
     return {
       label: "Notório",
-      range: "4–5",
-      badgeClass:
-        "border-cyan-400/65 bg-cyan-950/80 text-cyan-200",
+      range: "4 a 5",
+      penalty: "Nenhuma",
+      isNegative: false,
+      badgeClass: "bg-[#D9E7F4] text-[#1B3A57]",
     };
   }
   if (clamped <= 7) {
     return {
       label: "Celebridade",
-      range: "6–7",
-      badgeClass:
-        "border-blue-400/70 bg-blue-950/80 text-blue-200",
+      range: "6 a 7",
+      penalty: "Nenhuma",
+      isNegative: false,
+      badgeClass: "bg-comic-blue text-white",
     };
   }
   if (clamped <= 9) {
     return {
       label: "Imortal",
-      range: "8–9",
-      badgeClass:
-        "border-purple-400/75 bg-purple-950/80 text-purple-200",
+      range: "8 a 9",
+      penalty: "Nenhuma",
+      isNegative: false,
+      badgeClass: "bg-comic-red text-white",
     };
   }
   return {
     label: "Lenda Viva",
     range: "10",
-    badgeClass:
-      "border-yellow-400/90 bg-yellow-950/80 text-yellow-200 shadow-gold-glow",
+    penalty: "Nenhuma",
+    isNegative: false,
+    badgeClass: "bg-comic-yellow text-comic-ink",
   };
 }
 

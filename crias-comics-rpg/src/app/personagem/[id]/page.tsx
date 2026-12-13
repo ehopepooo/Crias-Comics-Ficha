@@ -32,6 +32,7 @@ export default async function CharacterSheetPage({
       skills: { orderBy: { name: "asc" } },
       attacks: { orderBy: [{ order: "asc" }, { createdAt: "asc" }] },
       abilities: { orderBy: [{ order: "asc" }, { createdAt: "asc" }] },
+      resistances: { orderBy: [{ order: "asc" }, { createdAt: "asc" }] },
     },
   });
 
@@ -61,6 +62,7 @@ export default async function CharacterSheetPage({
         skills: { orderBy: { name: "asc" } },
         attacks: { orderBy: [{ order: "asc" }, { createdAt: "asc" }] },
         abilities: { orderBy: [{ order: "asc" }, { createdAt: "asc" }] },
+        resistances: { orderBy: [{ order: "asc" }, { createdAt: "asc" }] },
       },
     });
   }
@@ -94,6 +96,7 @@ export default async function CharacterSheetPage({
     resistance: character.resistance,
     heroismMask: character.heroismMask,
     fameLevel: character.fameLevel,
+    inCampaign: character.inCampaign,
     notes: character.notes,
     personality: character.personality,
     appearance: character.appearance,
@@ -109,6 +112,10 @@ export default async function CharacterSheetPage({
     abilities: character.abilities.map((ab) => ({
       ...ab,
       createdAt: ab.createdAt.toISOString(),
+    })),
+    resistances: character.resistances.map((r) => ({
+      ...r,
+      createdAt: r.createdAt.toISOString(),
     })),
   };
 

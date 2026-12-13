@@ -26,6 +26,8 @@ export interface AttackDTO {
   range: string;
   skillName: string;
   description: string;
+  iconKey: string | null;
+  imageUrl: string | null;
   order: number;
   createdAt: string;
 }
@@ -36,6 +38,18 @@ export interface AbilityDTO {
   name: string;
   ppCost: number;
   description: string;
+  iconKey: string | null;
+  imageUrl: string | null;
+  order: number;
+  createdAt: string;
+}
+
+export interface ResistanceDTO {
+  id: string;
+  characterId: string;
+  damageType: string;
+  value: number;
+  iconKey: string;
   order: number;
   createdAt: string;
 }
@@ -65,6 +79,7 @@ export interface CharacterFullDTO {
   resistance: number;
   heroismMask: number;
   fameLevel: number;
+  inCampaign: boolean;
   notes: string;
   personality: string;
   appearance: string;
@@ -75,6 +90,7 @@ export interface CharacterFullDTO {
   skills: SkillDTO[];
   attacks: AttackDTO[];
   abilities: AbilityDTO[];
+  resistances: ResistanceDTO[];
 }
 
 export interface GmCharacterCardDTO {
@@ -86,7 +102,12 @@ export interface GmCharacterCardDTO {
   secretIdentity: string;
   heroClass: HeroClassKey;
   level: number;
+  forca: number;
   velocidade: number;
+  mente: number;
+  poder: number;
+  vigor: number;
+  carisma: number;
   defenseBonus: number;
   movement: number;
   flightMovement: string;
@@ -95,6 +116,7 @@ export interface GmCharacterCardDTO {
   ppCurrent: number;
   ppMax: number;
   fameLevel: number;
+  inCampaign: boolean;
   updatedAt: string;
 }
 

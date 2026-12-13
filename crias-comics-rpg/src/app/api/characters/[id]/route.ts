@@ -26,7 +26,7 @@ const updateCharacterSchema = z.object({
   flightMovement: z.string().trim().max(40).optional(),
   resistance: z.coerce.number().int().min(0).max(100).optional(),
   heroismMask: z.coerce.number().int().min(0).max(31).optional(),
-  fameLevel: z.coerce.number().int().min(0).max(10).optional(),
+  fameLevel: z.coerce.number().int().min(-10).max(10).optional(),
   notes: z.string().max(15000).optional(),
   personality: z.string().max(15000).optional(),
   appearance: z.string().max(15000).optional(),
@@ -49,6 +49,7 @@ export async function GET(
       skills: { orderBy: { name: "asc" } },
       attacks: { orderBy: [{ order: "asc" }, { createdAt: "asc" }] },
       abilities: { orderBy: [{ order: "asc" }, { createdAt: "asc" }] },
+      resistances: { orderBy: [{ order: "asc" }, { createdAt: "asc" }] },
     },
   });
 
@@ -73,6 +74,10 @@ export async function GET(
         abilities: character.abilities.map((ab) => ({
           ...ab,
           createdAt: ab.createdAt.toISOString(),
+        })),
+        resistances: character.resistances.map((r) => ({
+          ...r,
+          createdAt: r.createdAt.toISOString(),
         })),
       },
     },
